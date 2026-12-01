@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { commentSpans, findRefs } from "../src/comments.js";
+import { DEFAULT_PROTOCOLS } from "../src/syntax.js";
 
 // In each text, refs that must be found point at /yes…, and refs that must not be found point at /no.
 const raws = (path: string, ...lines: string[]): string[] => findRefs(path, lines.join("\n")).map((ref) => ref.raw);
@@ -28,6 +29,48 @@ describe("findRefs", () => {
       findRefs("a.py", "# sync:/yes iref:/no", ["sync"]).map((ref) => ref.raw),
       ["sync:/yes"],
     );
+  });
+});
+
+describe("findRefs in YAML values", () => {
+  const values = (...lines: string[]): string[] =>
+    findRefs("a.yaml", lines.join("\n"), DEFAULT_PROTOCOLS, true).map((ref) => ref.raw);
+
+  it("finds a ref that is a whole value, also an item of a flow collection", () => {
+    assert.deepEqual(
+      values(
+        "a: iref:/yes1",
+        '- - "iref:/yes2"  # a comment',
+        "b: [iref:/yes3,iref:/yes4, 'iref:/yes5']",
+        "c: {d: iref:/yes6, e: [x,",
+        "  y, iref:/yes7]}",
+        "f: iref:/yes8",
+        "",
+        "  # a comment",
+        "g:",
+        "  - iref:/yes9",
+        "  - x",
+      ),
+      ["iref:/yes1", "iref:/yes2", "iref:/yes3", "iref:/yes4", "iref:/yes5", "iref:/yes6", "iref:/yes7", "iref:/yes8", "iref:/yes9"],
+    );
+  });
+
+  it("does not find a ref in a longer value", () => {
+    for (const line of [
+      "key: sync:/docs/a.md, see also the model",
+      "note: Tokens, sync:/docs/a.md",
+      "note: foo {sync:/docs/a.md}",
+      'note: a, "sync:/docs/a.md"',
+      'key: foo - "sync:/docs/a.md"',
+      "key: a[sync:/docs/a.md]",
+      "key: [sync:/docs/a.md and more]",
+    ]) {
+      assert.deepEqual(values(line), [], line);
+    }
+  });
+
+  it("does not find a plain ref that the next lines continue", () => {
+    assert.deepEqual(values("a: iref:/no", "  goes on", "b:", "  - iref:/no", "", "    goes on", "c: iref:/yes"), ["iref:/yes"]);
   });
 });
 

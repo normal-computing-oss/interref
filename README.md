@@ -71,8 +71,9 @@ iref:#heading-in-this-file
 
 ### Where a ref counts
 
-A ref counts only in a comment. interref ignores the same text in a string, in code, in Markdown
-text and in a code block. Thus an example in a test string or in a README is not a link:
+A ref counts only in a comment, or in a YAML value that the config file asks for (see below).
+interref ignores the same text in a string, in code, in Markdown text and in a code block. Thus an
+example in a test string or in a README is not a link:
 
 ```python
 # iref:/docs/auth.md          <- a ref
@@ -87,6 +88,12 @@ url = "iref:/docs/auth.md"    # not a ref: it is in a string
   first line of a `def` or `class` body. An f-string is not a docstring.
 - In GraphQL, a `"""` description is a comment.
 - In JSON, a ref counts in a `//` or `/* */` comment (as in `tsconfig.json`).
+- In the YAML files that the `yaml-values` key of the [config file](#config-file) names, a value
+  that is one ref also counts, plain or quoted, for example `spec: sync:/docs/auth.md#token-lifetime`
+  or `- "iref:/docs/auth.md"`. So does an item of a `[...]` or `{...}` collection, as in
+  `specs: [sync:/docs/auth.md, sync:/docs/api.md]`. The ref must be the whole value, on one line: in
+  `note: see sync:/docs/auth.md`, in `note: sync:/docs/auth.md, and more`, in a `|` block, or in a
+  plain value that goes on in the next line, it is not a ref.
 
 interref finds the language from the file extension or the file name (for example `Dockerfile`,
 `Makefile`, `CMakeLists.txt`). A file with no extension can name its language in a `#!` line. A file
@@ -255,13 +262,15 @@ source of the guide is [skills/iref/SKILL.md](skills/iref/SKILL.md).
 
 ### Config file
 
-The config file at the repo root sets which files are not scanned, which protocols start a ref, and
-the rule levels. It can have one of these names: `interref.toml`, `.interref.toml`, `interref.json`
-or `.interref.json`. Use only one of them; two or more config files is an error.
+The config file at the repo root sets which files are not scanned, which protocols start a ref, in
+which YAML files a value can be a ref, and the rule levels. It can have one of these names:
+`interref.toml`, `.interref.toml`, `interref.json` or `.interref.json`. Use only one of them; two or
+more config files is an error.
 
 ```toml
 exclude = ["vendor/**", "**/*.min.js"]
 protocols = ["iref", "sync"]   # the default
+yaml-values = ["config/**/*.yaml"]   # a value that is one ref counts in these files
 
 [rules]
 target-ignored = "off"   # "off", "warn" or "error"
@@ -273,6 +282,7 @@ The same config as JSON:
 {
   "exclude": ["vendor/**", "**/*.min.js"],
   "protocols": ["iref", "sync"],
+  "yaml-values": ["config/**/*.yaml"],
   "rules": { "target-ignored": "off" }
 }
 ```

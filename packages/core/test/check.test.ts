@@ -129,6 +129,49 @@ describe("checkText", () => {
   });
 });
 
+describe("refs in YAML values", () => {
+  let fixture: ReturnType<typeof makeRepo>;
+
+  before(() => {
+    const yaml = [
+      "# iref:/docs/spec.md",
+      "tokens:",
+      "  spec: sync:/docs/spec.md#tokens",
+      '  quoted: "sync:/docs/spec.md#sessions"',
+      "  list: [sync:/docs/spec.md, 'iref:/docs/spec.md#tokens']",
+      "  items:",
+      "    - sync:/docs/spec.md#sessions  # a comment",
+      "  text: see sync:/no/such/file",
+      '  partial: "sync:/no/such/file and more"',
+      "  block: |",
+      "    sync:/no/such/file",
+      "",
+    ].join("\n");
+    fixture = makeRepo({
+      ".interref.toml": 'yaml-values = ["model/**"]\n',
+      "docs/spec.md": "# Spec\n\n## Tokens\n\n## Sessions\n",
+      "model/limits.yaml": yaml,
+      "other.yaml": yaml,
+    });
+  });
+  after(() => fixture.dispose());
+
+  it("count when the value is one ref, in the YAML files that the config names", async () => {
+    const repo = await Repo.open(fixture.root);
+    const refs = (path: string): string[] =>
+      scanRepo(repo, (candidate) => candidate === path).records.map((record) => `${record.source.line} ${record.raw} ${record.status}`);
+    assert.deepEqual(refs("model/limits.yaml"), [
+      "1 iref:/docs/spec.md ok",
+      "3 sync:/docs/spec.md#tokens ok",
+      "4 sync:/docs/spec.md#sessions ok",
+      "5 sync:/docs/spec.md ok",
+      "5 iref:/docs/spec.md#tokens ok",
+      "7 sync:/docs/spec.md#sessions ok",
+    ]);
+    assert.deepEqual(refs("other.yaml"), ["1 iref:/docs/spec.md ok"]);
+  });
+});
+
 describe("a file moved without git", () => {
   let fixture: ReturnType<typeof makeRepo>;
 

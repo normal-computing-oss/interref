@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { DEFAULT_CONFIG, excluder, loadConfig, type Config } from "./config.js";
+import { DEFAULT_CONFIG, excluder, globToRegExp, loadConfig, type Config } from "./config.js";
 import { extractHeadings, isMarkdownPath, type Heading } from "./markdown.js";
 
 const run = promisify(execFile);
@@ -64,6 +64,7 @@ export class Repo {
   private readonly children = new Map<string, Map<string, EntryKind>>();
   private readonly headingCache = new Map<string, readonly Heading[]>();
   private readonly excluded: (path: string) => boolean;
+  private readonly yamlValues: readonly RegExp[];
 
   /**
    * @param root absolute path of the repo top level
@@ -78,6 +79,7 @@ export class Repo {
     readonly config: Config = DEFAULT_CONFIG,
   ) {
     this.excluded = excluder(config);
+    this.yamlValues = config.yamlValues.map(globToRegExp);
     this.trackedSet = new Set(tracked);
     this.fileSet = new Set([...tracked, ...untracked]);
     for (const file of this.fileSet) {
@@ -127,6 +129,11 @@ export class Repo {
   /** Whether the config excludes `path` from scanning. */
   isExcluded(path: string): boolean {
     return this.excluded(path);
+  }
+
+  /** Whether the config names `path` in `yaml-values`, so that a YAML value that is one ref counts. */
+  readsYamlValues(path: string): boolean {
+    return this.yamlValues.some((pattern) => pattern.test(path));
   }
 
   private addLowerCase(path: string): void {
