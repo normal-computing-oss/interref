@@ -131,7 +131,10 @@ export class Repo {
     return this.excluded(path);
   }
 
-  /** Whether the config names `path` in `yaml-values`, so that a YAML value that is one ref counts. */
+  /**
+   * Returns whether the config names `path` in `yaml-values`. If it does, a YAML value in that file
+   * can be a ref, if the whole value is one ref.
+   */
   readsYamlValues(path: string): boolean {
     return this.yamlValues.some((pattern) => pattern.test(path));
   }

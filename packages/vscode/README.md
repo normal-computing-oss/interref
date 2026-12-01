@@ -14,9 +14,10 @@ This extension makes `iref:` links in comments clickable, and it shows broken li
   Preview (`vstirbu.vscode-mermaid-preview`). If the viewer is missing, the command offers to
   install it.
 
-A ref counts only in a comment, not in a string or in Markdown text, except in a YAML value that the
-config file asks for. Only heading fragments are supported for now. For the full syntax and the
-`interref` CLI, see the `README.md` of the interref repo.
+A ref counts only in a comment, not in a string or in Markdown text. There is one exception: in the
+YAML files that the `yaml-values` key of the config file names, a value can also be a ref. Only
+heading fragments are supported for now. For the full syntax and the `interref` CLI, see the
+`README.md` of the interref repo.
 
 ## Settings
 

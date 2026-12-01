@@ -25,7 +25,10 @@ export interface Config {
   readonly exclude: readonly string[];
   /** The names before `:` that start a ref, for example `iref` in `iref:/a.md`. */
   readonly protocols: readonly string[];
-  /** Globs of YAML files in which a value that is one ref counts as a ref, not only a comment. */
+  /**
+   * Globs of the YAML files in which a value can be a ref, not only a comment. The whole value must
+   * be one ref.
+   */
   readonly yamlValues: readonly string[];
   readonly rules: Readonly<Partial<Record<RuleId, RuleSetting>>>;
 }
