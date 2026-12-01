@@ -82,14 +82,18 @@ export class Repos implements vscode.Disposable {
     this.changed.fire();
   }
 
-  /** Forgets cached headings of a file that changed. */
+  /**
+   * Forgets cached headings and stamps of a file that changed. Fires `onDidChange` only when there
+   * were some, since a file that no checked ref has read cannot change how refs resolve.
+   */
   invalidate(uri: vscode.Uri): void {
     if (uri.scheme !== "file") return;
+    let forgot = false;
     for (const repo of this.loaded) {
       const path = repo.relative(uri.fsPath);
-      if (path !== undefined) repo.invalidate(path);
+      if (path !== undefined && repo.invalidate(path)) forgot = true;
     }
-    this.changed.fire();
+    if (forgot) this.changed.fire();
   }
 
   dispose(): void {

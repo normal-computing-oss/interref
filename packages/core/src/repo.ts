@@ -1,4 +1,4 @@
-/** A snapshot of one git repo: which paths exist, which are tracked, and their headings. */
+/** A snapshot of one git repo: which paths exist, which are tracked, their headings and stamps. */
 
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -6,6 +6,8 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { DEFAULT_CONFIG, excluder, globToRegExp, loadConfig, type Config } from "./config.js";
 import { extractHeadings, isMarkdownPath, type Heading } from "./markdown.js";
+import { literalPath, stampLines, stampOf } from "./stamp.js";
+import type { RefMatch } from "./syntax.js";
 
 const run = promisify(execFile);
 
@@ -63,6 +65,10 @@ export class Repo {
   private readonly byLowerCase = new Map<string, string[]>();
   private readonly children = new Map<string, Map<string, EntryKind>>();
   private readonly headingCache = new Map<string, readonly Heading[]>();
+  /** By path: the lines that stamps cover (undefined when the file is not text), and the stamps by slug. */
+  private readonly stampCache = new Map<string, { lines?: readonly string[]; stamps: Map<string, string | undefined> }>();
+  /** By the real path of a file, the cached paths that are symlinks to it, so that `invalidate` forgets them too. */
+  private readonly linksTo = new Map<string, Set<string>>();
   private readonly excluded: (path: string) => boolean;
   private readonly yamlValues: readonly RegExp[];
 
@@ -216,6 +222,15 @@ export class Repo {
     return this.readText(this.absolute(path));
   }
 
+  /** Notes the real path of a path that is about to be cached, when it is a symlink. */
+  private noteLink(path: string): void {
+    const real = this.relative(this.absolute(path));
+    if (real === undefined || real === path) return;
+    const links = this.linksTo.get(real) ?? new Set<string>();
+    links.add(path);
+    this.linksTo.set(real, links);
+  }
+
   /** The headings of a Markdown file, cached until `invalidate`. Other files have none. */
   headings(path: string): readonly Heading[] {
     if (!isMarkdownPath(path)) return [];
@@ -223,14 +238,53 @@ export class Repo {
     if (headings === undefined) {
       const text = this.text(path);
       headings = text === undefined ? [] : extractHeadings(text);
+      this.noteLink(path);
       this.headingCache.set(path, headings);
     }
     return headings;
   }
 
-  /** Forgets cached headings for one path, or for all paths. */
-  invalidate(path?: string): void {
-    if (path === undefined) this.headingCache.clear();
-    else this.headingCache.delete(path);
+  /**
+   * The stamp of a file, or of its section under the heading `slug`, cached until `invalidate`.
+   * Stamps, refs in comments and the comments that hold only refs do not count (see `stampLines`).
+   * Undefined for a file that is binary or cannot be read, or when no heading has the slug.
+   */
+  stamp(path: string, slug?: string): string | undefined {
+    let cached = this.stampCache.get(path);
+    if (cached === undefined) {
+      cached = { stamps: new Map() };
+      const text = this.text(path);
+      if (text !== undefined) {
+        const read = (ref: RefMatch): RefMatch => literalPath(this, path, ref);
+        cached.lines = stampLines(path, text, this.config.protocols, this.readsYamlValues(path), read);
+      }
+      this.noteLink(path);
+      this.stampCache.set(path, cached);
+    }
+    const key = slug === undefined ? "" : `#${slug}`;
+    if (!cached.stamps.has(key)) {
+      cached.stamps.set(key, cached.lines === undefined ? undefined : stampOf(cached.lines, this.headings(path), slug));
+    }
+    return cached.stamps.get(key);
+  }
+
+  /**
+   * Forgets cached headings and stamps for one path, and for the symlinks to it, or for all paths.
+   * Returns whether it forgot any, that is whether a ref that was checked may now resolve differently.
+   */
+  invalidate(path?: string): boolean {
+    if (path === undefined) {
+      const cached = this.headingCache.size > 0 || this.stampCache.size > 0;
+      this.headingCache.clear();
+      this.stampCache.clear();
+      this.linksTo.clear();
+      return cached;
+    }
+    let forgot = false;
+    for (const each of [path, ...(this.linksTo.get(path) ?? [])]) {
+      if (this.headingCache.delete(each)) forgot = true;
+      if (this.stampCache.delete(each)) forgot = true;
+    }
+    return forgot;
   }
 }

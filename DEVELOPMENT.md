@@ -7,7 +7,7 @@ design is in the "Proposal: Cross-File Reference System" doc (2026-10-19).
 
 | Folder             | Package                      | Contents                                                                 |
 | ------------------ | ---------------------------- | ------------------------------------------------------------------------ |
-| `packages/core/`   | `@interref/core`             | Comment lexer, scanner, path resolution, Markdown headings, checks. Used by both tools. |
+| `packages/core/`   | `@interref/core`             | Comment lexer, scanner, path resolution, Markdown headings, stamps, checks. Used by both tools. |
 | `packages/cli/`    | `@normal-computing/interref` | The command-line tool. Its commands are `interref` and `iref`.           |
 | `packages/vscode/` | `vscode-interref`            | The VS Code extension. Attached to each GitHub release as a `.vsix`.     |
 

@@ -12,6 +12,7 @@ import {
   type HeadingFragment,
   type RuleId,
 } from "./resolve.js";
+import { literalPath } from "./stamp.js";
 import { LineIndex, type RefMatch } from "./syntax.js";
 
 export type Status = "ok" | "warn" | "error";
@@ -30,6 +31,8 @@ export interface RefRecord {
   /** Offsets of `raw` in the source text. */
   readonly start: number;
   readonly end: number;
+  /** The stamp at the end of `raw`, without `@`. */
+  readonly stamp?: string;
   /** Set when the path resolved to something that exists, even if the ref has a problem. */
   readonly target?: ResolvedTarget;
   /** The repo path that the ref names, set when the path is valid, also when nothing is there. */
@@ -82,14 +85,23 @@ export function similarPaths(repo: Repo, path: string): string[] {
   return closest(path, siblings, Math.max(2, Math.floor(posix.basename(path).length / 3)));
 }
 
+/** Slugs that the author probably meant: a near spelling, or a longer slug that starts with `slug`. */
+export function similarSlugs(slug: string, slugs: readonly string[]): string[] {
+  const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
+  const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
+  return [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
+}
+
 /** Checks one ref written in `source` (a repo-relative path), with the rule settings of the config. */
-export function checkRef(repo: Repo, source: string, match: RefMatch, lines: LineIndex): RefRecord {
+export function checkRef(repo: Repo, source: string, written: RefMatch, lines: LineIndex): RefRecord {
+  const match = literalPath(repo, source, written);
   const position = lines.position(match.start);
   let base: Omit<RefRecord, "status" | "suggestions"> = {
     source: { path: source, ...position },
     raw: match.raw,
     start: match.start,
     end: match.end,
+    ...(match.stamp === undefined ? {} : { stamp: match.stamp }),
   };
   const problem = (rule: RuleId, message: string, suggestions: readonly string[] = [], target?: ResolvedTarget): RefRecord => {
     const setting = repo.config.rules[rule] ?? RULE_SEVERITY[rule];
@@ -99,15 +111,19 @@ export function checkRef(repo: Repo, source: string, match: RefMatch, lines: Lin
   };
 
   const fragmentSuffix = match.fragment === undefined ? "" : `#${match.fragment}`;
+  // A fix keeps the stamp, so that check still compares it with the new target.
+  const stampSuffix = match.stamp === undefined ? "" : `@${match.stamp}`;
   const resolved = resolveTarget(source, match.path, match.protocol);
   if (!resolved.ok) {
-    const suggestions = resolved.problem.rule === "bare-path" ? [`${match.protocol}:./${match.path}${fragmentSuffix}`] : [];
+    const suggestions =
+      resolved.problem.rule === "bare-path" ? [`${match.protocol}:./${match.path}${fragmentSuffix}${stampSuffix}`] : [];
     return problem(resolved.problem.rule, resolved.problem.message, suggestions);
   }
   const { path, style, trailingSlash } = resolved.value;
   base = { ...base, targetPath: path };
-  const rewrite = (to: string, kind: EntryKind, slug = match.fragment): string =>
+  const format = (to: string, kind: EntryKind, slug = match.fragment): string =>
     formatRef(source, to, { style, directory: kind === "directory" && trailingSlash, slug, protocol: match.protocol });
+  const rewrite = (to: string, kind: EntryKind, slug = match.fragment): string => format(to, kind, slug) + stampSuffix;
 
   let kind = repo.kind(path);
   let warning: { rule: RuleId; message: string } | undefined;
@@ -158,10 +174,7 @@ export function checkRef(repo: Repo, source: string, match: RefMatch, lines: Lin
     const headings = repo.headings(path);
     const heading = headings.find((candidate) => candidate.slug === slug);
     if (heading === undefined) {
-      const slugs = headings.map((candidate) => candidate.slug);
-      const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
-      const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
-      const near = [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
+      const near = similarSlugs(slug, headings.map((candidate) => candidate.slug));
       const hint = near[0] === undefined ? "" : `; did you mean #${near[0]}?`;
       return problem(
         "missing-anchor",
@@ -171,6 +184,19 @@ export function checkRef(repo: Repo, source: string, match: RefMatch, lines: Lin
       );
     }
     target = { ...target, line: heading.line };
+  }
+
+  if (match.stamp !== undefined) {
+    const slug = target.fragment?.slug;
+    const stamp = kind === "file" ? repo.stamp(path, slug) : undefined;
+    if (stamp === undefined) {
+      const what = kind === "directory" ? "a directory" : "a file that is binary or cannot be read";
+      return problem("invalid-stamp", `${what} has no stamp`, [format(path, kind)], target);
+    }
+    if (stamp !== match.stamp) {
+      const section = slug === undefined ? path : `${path}#${slug}`;
+      return problem("stale-stamp", `${section} changed since this ref was stamped`, [], target);
+    }
   }
 
   if (warning !== undefined) return problem(warning.rule, warning.message, [], target);

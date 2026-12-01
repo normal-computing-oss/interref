@@ -1,11 +1,30 @@
 /** Text, JSON and SARIF renderings of ref records. */
 
-import { displayPath, LineIndex, RULE_SEVERITY, type RefRecord, type Repo, type RuleId } from "@interref/core";
+import {
+  displayPath,
+  LineIndex,
+  RULE_SEVERITY,
+  type RefRecord,
+  type Repo,
+  type ResolvedTarget,
+  type RuleId,
+} from "@interref/core";
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export function location(record: RefRecord): string {
   return `${record.source.path}:${record.source.line}:${record.source.col}`;
+}
+
+/** The line of `check` for a ref that has a problem, with its fixes. */
+export function problemLine(record: RefRecord): string {
+  const hint = record.suggestions.length > 0 ? `  (fix: ${record.suggestions.join(" or ")})` : "";
+  return `${location(record)}  ${record.status}  ${record.raw}  ${record.message ?? ""} [${record.rule ?? ""}]${hint}`;
+}
+
+/** What a stamp covers: a file, or the section of a heading such as `docs/spec.md#tokens`. */
+export function sectionOf(target: ResolvedTarget): string {
+  return target.fragment === undefined ? target.path : `${target.path}#${target.fragment.slug}`;
 }
 
 export function describeTarget(record: RefRecord): string {
@@ -19,8 +38,8 @@ export function describeTarget(record: RefRecord): string {
 /** The record as the proposal's JSON shape, without editor-only offsets. */
 export function recordJson(record: RefRecord): { [key: string]: JsonValue } {
   const json: { [key: string]: JsonValue } = {
-    source: { path: record.source.path, line: record.source.line, col: record.source.col },
-    raw: record.raw,
+    ...refJson(record),
+    ...(record.stamp === undefined ? {} : { stamp: record.stamp }),
     target: null,
     status: record.status,
   };
@@ -35,6 +54,11 @@ export function recordJson(record: RefRecord): { [key: string]: JsonValue } {
   if (record.message !== undefined) json["message"] = record.message;
   if (record.suggestions.length > 0) json["suggestions"] = [...record.suggestions];
   return json;
+}
+
+/** Where a ref is written, and the ref. */
+export function refJson(record: RefRecord): { [key: string]: JsonValue } {
+  return { source: { path: record.source.path, line: record.source.line, col: record.source.col }, raw: record.raw };
 }
 
 /** Prints `values` as one JSON array, or one value per line for ndjson. */
@@ -93,6 +117,8 @@ const RULE_TEXT: Readonly<Record<RuleId, string>> = {
   "case-mismatch": "Path differs from a repo path only by case",
   "unsupported-fragment": "Only heading fragments are supported",
   "invalid-encoding": "Bad percent-encoding",
+  "stale-stamp": "Target text changed since the ref was stamped",
+  "invalid-stamp": "A directory, or a file that is binary or cannot be read, has no stamp",
   "target-ignored": "Target is untracked or ignored by git",
 };
 

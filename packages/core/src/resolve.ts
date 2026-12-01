@@ -12,6 +12,8 @@ export type RuleId =
   | "case-mismatch"
   | "unsupported-fragment"
   | "invalid-encoding"
+  | "stale-stamp"
+  | "invalid-stamp"
   | "target-ignored";
 
 export type Severity = "error" | "warn";
@@ -25,6 +27,8 @@ export const RULE_SEVERITY: Readonly<Record<RuleId, Severity>> = {
   "case-mismatch": "error",
   "unsupported-fragment": "error",
   "invalid-encoding": "error",
+  "stale-stamp": "error",
+  "invalid-stamp": "error",
   "target-ignored": "warn",
 };
 
