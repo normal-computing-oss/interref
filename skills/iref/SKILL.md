@@ -73,8 +73,8 @@ an `argparse` description that uses `__doc__`.
 In the YAML files that the `yaml-values` key of the config file names, a value
 can also be a ref. The value must be exactly one ref, and it can be plain or in
 quotes, for example `spec: sync:/docs/auth.md#token-lifetime`. An item of a
-`[...]` or `{...}` collection also counts. The ref must be the whole value, and
-the value must be on one line.
+`[...]` list also counts. The ref must be the whole value, and the value must
+be on one line. A key and a `|` or `>` block are not refs.
 
 A file type that interref does not know (for example `.txt`) has no refs.
 

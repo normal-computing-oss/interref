@@ -1,4 +1,4 @@
-export { commentSpans, findRefs } from "./comments.js";
+export { commentSpans, findRefs, valueSpans } from "./comments.js";
 export type { Span } from "./comments.js";
 export { checkRef, checkText, editDistance, scanRepo, similarPaths } from "./check.js";
 export type { RefRecord, RepoScan, ResolvedTarget, Status } from "./check.js";

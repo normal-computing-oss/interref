@@ -7,11 +7,12 @@
  * tell a comment from a string, which is the only question that it has to answer. The language comes
  * from the file name, or from the `#!` line of a file that has no known extension. A file of an
  * unknown language has no comments, so it has no refs. In the YAML files that the config names, a
- * value can also be a ref, if the whole value is one ref.
+ * value can also be a ref, if the whole value is one ref (see `values.ts`).
  */
 
 import { posix } from "node:path";
 import { DEFAULT_PROTOCOLS, scanRefs, type RefMatch } from "./syntax.js";
+import { yamlScalarSpans, yamlValueRefs } from "./values.js";
 
 /** Offsets of one comment, its markers included (UTF-16 code units). */
 export interface Span {
@@ -303,23 +304,16 @@ const TEX = language(
   PERCENT_LINE,
 );
 
-/**
- * Returns the column of the key of a YAML value. If the value is a list item (`- x`), it returns
- * the column of the `-` instead. `before` is the text on the line of the value, from the start of
- * the line to the value. Each line of the value has more indentation than this column.
- */
-function yamlIndent(before: string): number {
-  return /^[ \t]*(?:-[ \t]+)+$/u.test(before)
-    ? before.lastIndexOf("-")
-    : (/^[ \t]*(?:-[ \t]+)*/u.exec(before)?.[0].length ?? 0);
-}
-
 const YAML_BLOCK_SCALAR: RuleSpec = {
   open: String.raw`(?<=(?:^|[:?-])[ \t]*)[|>][-+1-9]{0,2}(?=[ \t]*(?:#.*)?$)`,
   // The scalar ends at the first line that is not more indented than its key, or than its `-` when
   // the scalar is a list item (`- |`).
   close: (open, text) => {
-    const indent = yamlIndent(text.slice(text.lastIndexOf("\n", open.index - 1) + 1, open.index));
+    const lineStart = text.lastIndexOf("\n", open.index - 1) + 1;
+    const before = text.slice(lineStart, open.index);
+    const indent = /^[ \t]*(?:-[ \t]+)+$/u.test(before)
+      ? before.lastIndexOf("-")
+      : (/^[ \t]*(?:-[ \t]+)*/u.exec(before)?.[0].length ?? 0);
     return new RegExp(`\\n(?=[ ]{0,${indent}}[^ \\r\\n])`, "gu");
   },
 };
@@ -623,19 +617,11 @@ function bracketBalance(code: string): number {
 const BRACKETS: Readonly<Record<string, RegExp>> = { "{": /[{}]/gu, "(": /[()]/gu };
 
 /**
- * Adds the comments between `from` and `to` to `comments`. If `tokens` is given, it also adds the
- * other tokens (strings) to `tokens`. With `until` (`{` or `(`), it stops after the closing bracket
- * that has no opening one: the end of an interpolation. Returns where it stopped.
+ * Adds the comments between `from` and `to` to `comments`. With `until` (`{` or `(`), it stops
+ * after the closing bracket that has no opening one: the end of an interpolation. Returns where it
+ * stopped.
  */
-function lex(
-  text: string,
-  lang: Language,
-  from: number,
-  to: number,
-  comments: Span[],
-  until?: string,
-  tokens?: Span[],
-): number {
+function lex(text: string, lang: Language, from: number, to: number, comments: Span[], until?: string): number {
   const brackets = until === undefined ? undefined : BRACKETS[until];
   let i = from;
   // The last character of code (not of a comment) before `i`, and the open brackets, for docstrings.
@@ -676,7 +662,6 @@ function lex(
         comments.push({ start: at, end: end.end });
       } else {
         if (rule.embed !== undefined) lex(text, rule.embed(open), openEnd, end.contentEnd, comments);
-        tokens?.push({ start: at, end: end.end });
         lastCode = text.charAt(end.end - 1);
       }
       next = Math.max(end.end, at + 1);
@@ -700,124 +685,11 @@ export function commentSpans(path: string, text: string): Span[] | undefined {
 }
 
 /**
- * Matches the text before a value in block context: one or more `- ` at the start of the line, or
- * `key: `.
+ * Returns where the plain and quoted scalars of a YAML file are written, keys too, so that the VS
+ * Code completion can offer paths for a ref that starts a value. Other files have none.
  */
-const YAML_BLOCK_VALUE = /(?:^[ \t]*(?:-[ \t]+)+|[^\s:]:[ \t]+)$/u;
-/**
- * Matches the text after a value in block context: nothing, only spaces, or spaces and then a
- * comment.
- */
-const YAML_BLOCK_END = /^(?:[ \t]+#.*|[ \t]*)\r?$/u;
-/**
- * Matches the text before a value in a flow collection (`[...]` or `{...}`): `[`, `{`, `,` or
- * `key: `.
- */
-const YAML_FLOW_VALUE = /(?:[[{,][ \t]*|[^\s:]:[ \t]+)$/u;
-/** Matches the text after a value in a flow collection: `,`, `]`, `}` or a comment. */
-const YAML_FLOW_END = /^(?:[ \t]*[,\]}]|[ \t]+#)/u;
-/**
- * Skips blank lines. Then it captures the indentation of the next line, and the first character of
- * that line. If that line is a comment, the second group is empty.
- */
-const YAML_NEXT_LINE = /(?:\n[ \t]*\r?(?=\n))*\n( *)([^\s#]?)/uy;
-
-/**
- * Returns a function that finds the span that contains an offset. Call the function with offsets
- * that never decrease, so that it walks through the spans only once, in order.
- */
-function spanFinder(spans: readonly Span[]): (at: number) => Span | undefined {
-  let index = 0;
-  return (at) => {
-    while ((spans[index]?.end ?? Number.POSITIVE_INFINITY) <= at) index++;
-    const span = spans[index];
-    return span !== undefined && span.start <= at ? span : undefined;
-  };
-}
-
-/**
- * Finds the flow collections (`[...]` and `{...}`) of a YAML text. It returns only the outermost
- * collections. It also returns a copy of the text in which each comma between the items of a
- * collection is changed to a space, so that `[a,b]` holds two separate values. A collection can
- * start only where a block value can start, so the bracket in `key: a[0]` does not start a
- * collection. A bracket or a comma in a string or in a comment does not count. The `skipped` spans
- * mark these strings and comments, in order.
- */
-function flowCollections(text: string, skipped: readonly Span[]): { flows: Span[]; items: string } {
-  const flows: Span[] = [];
-  const skippedAt = spanFinder(skipped);
-  let items = "";
-  let copied = 0;
-  let depth = 0;
-  let start = 0;
-  for (const match of text.matchAll(/[[\]{},]/gu)) {
-    const at = match.index;
-    if (skippedAt(at) !== undefined) continue;
-    if (match[0] === ",") {
-      if (depth === 0) continue;
-      items += `${text.slice(copied, at)} `;
-      copied = at + 1;
-    } else if (match[0] === "[" || match[0] === "{") {
-      if (depth > 0) depth++;
-      else if (YAML_BLOCK_VALUE.test(text.slice(text.lastIndexOf("\n", at - 1) + 1, at))) {
-        depth = 1;
-        start = at;
-      }
-    } else if (depth > 0) {
-      depth--;
-      if (depth === 0) flows.push({ start, end: at + 1 });
-    }
-  }
-  if (depth > 0) flows.push({ start, end: text.length });
-  return { flows, items: items + text.slice(copied) };
-}
-
-/**
- * Returns whether a plain value continues on the next lines, as a YAML plain scalar can. The value
- * is at the end of the line that ends at `lineEnd`. The value continues if the next line that is
- * not blank is not a comment, and has more indentation than the key of the value (or than its `-`).
- * `before` is the text on the line of the value, from the start of the line to the value.
- */
-function continues(text: string, lineEnd: number, before: string): boolean {
-  YAML_NEXT_LINE.lastIndex = lineEnd;
-  const next = YAML_NEXT_LINE.exec(text);
-  return (next?.[2] ?? "") !== "" && (next?.[1]?.length ?? 0) > yamlIndent(before);
-}
-
-/**
- * Returns the refs of a YAML file that are the whole value of a scalar. The scalar can be plain or
- * in quotes, and it must be on one line. In a flow collection, a value can also start after `[`,
- * `{` or `,`, and it can end before `,`, `]` or `}`. Outside a flow collection, only a comment can
- * follow the value.
- */
-function yamlValueRefs(text: string, protocols: readonly string[]): RefMatch[] {
-  const comments: Span[] = [];
-  const tokens: Span[] = [];
-  lex(text, YAML, 0, text.length, comments, undefined, tokens);
-  const { flows, items } = flowCollections(text, [...comments, ...tokens].sort((a, b) => a.start - b.start));
-  const commentAt = spanFinder(comments);
-  const tokenAt = spanFinder(tokens);
-  const flowAt = spanFinder(flows);
-  return scanRefs(items, protocols).filter((ref) => {
-    if (commentAt(ref.start) !== undefined) return false;
-    const token = tokenAt(ref.start);
-    // `quoted` is true if the token is a quoted string that contains only the ref. A block scalar
-    // (`|` or `>`) is not a quoted string.
-    const quoted =
-      token !== undefined && /["']/u.test(text.charAt(token.start)) && token.start + 1 === ref.start && token.end - 1 === ref.end;
-    if (token !== undefined && !quoted) return false;
-    const start = token?.start ?? ref.start;
-    const end = token?.end ?? ref.end;
-    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
-    const newline = text.indexOf("\n", end);
-    const lineEnd = newline < 0 ? text.length : newline;
-    const before = text.slice(lineStart, start);
-    const after = text.slice(end, lineEnd);
-    if (flowAt(ref.start) !== undefined) return YAML_FLOW_VALUE.test(before) && YAML_FLOW_END.test(after);
-    if (!YAML_BLOCK_VALUE.test(before) || !YAML_BLOCK_END.test(after)) return false;
-    // A plain value can continue on the next lines. A comment at the end of the line stops it.
-    return quoted || after.includes("#") || !continues(text, lineEnd, before);
-  });
+export function valueSpans(path: string, text: string): Span[] {
+  return languageOf(path, text) === YAML ? yamlScalarSpans(text) : [];
 }
 
 /**

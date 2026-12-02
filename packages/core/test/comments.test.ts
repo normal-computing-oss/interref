@@ -36,27 +36,43 @@ describe("findRefs in YAML values", () => {
   const values = (...lines: string[]): string[] =>
     findRefs("a.yaml", lines.join("\n"), DEFAULT_PROTOCOLS, true).map((ref) => ref.raw);
 
-  it("finds a ref that is a whole value, also an item of a flow collection", () => {
+  it("finds a ref that is a whole value, plain or in quotes, also an item of a flow collection", () => {
     assert.deepEqual(
       values(
         "a: iref:/yes1",
-        '- - "iref:/yes2"  # a comment',
-        "b: [iref:/yes3,iref:/yes4, 'iref:/yes5']",
-        "c: {d: iref:/yes6, e: [x,",
-        "  y, iref:/yes7]}",
-        "f: iref:/yes8",
+        'b: "iref:/yes2"  # a comment',
+        "c:",
+        "  - - 'iref:/yes3'",
+        "d: [iref:/yes4,iref:/yes5, 'iref:/yes6']",
+        "e: {f: iref:/yes7, g: [x,",
+        "  y, iref:/yes8]}",
+        "h: iref:/yes9",
         "",
         "  # a comment",
-        "g:",
-        "  - iref:/yes9",
+        "i:",
+        "  - iref:/yes10",
         "  - x",
       ),
-      ["iref:/yes1", "iref:/yes2", "iref:/yes3", "iref:/yes4", "iref:/yes5", "iref:/yes6", "iref:/yes7", "iref:/yes8", "iref:/yes9"],
+      ["iref:/yes1", "iref:/yes2", "iref:/yes3", "iref:/yes4", "iref:/yes5", "iref:/yes6", "iref:/yes7", "iref:/yes8", "iref:/yes9", "iref:/yes10"],
     );
   });
 
-  it("does not find a ref in a longer value", () => {
-    for (const line of [
+  it("finds a value under its key, after an anchor or a tag, and in a list that goes across lines", () => {
+    assert.deepEqual(
+      values("a:", "  iref:/yes1", "b: &x iref:/yes2", "c: !!str iref:/yes3", "d: *x", "e: [", "  iref:/yes4,", "  iref:/yes5", "]"),
+      ["iref:/yes1", "iref:/yes2", "iref:/yes3", "iref:/yes4", "iref:/yes5"],
+    );
+  });
+
+  it("keeps the offsets of the ref, also in quotes", () => {
+    const text = "\uFEFFa: 'iref:/yes'\r\n";
+    const [ref] = findRefs("a.yaml", text, DEFAULT_PROTOCOLS, true);
+    assert.equal(ref?.start, text.indexOf("iref:/yes"));
+    assert.equal(ref?.end, text.indexOf("'\r"));
+  });
+
+  it("does not find a ref in a longer value, a block or a key", () => {
+    for (const text of [
       "key: sync:/docs/a.md, see also the model",
       "note: Tokens, sync:/docs/a.md",
       "note: foo {sync:/docs/a.md}",
@@ -64,13 +80,22 @@ describe("findRefs in YAML values", () => {
       'key: foo - "sync:/docs/a.md"',
       "key: a[sync:/docs/a.md]",
       "key: [sync:/docs/a.md and more]",
+      "key: |-\n  sync:/docs/a.md",
+      "sync:/docs/a.md: x",
+      "{sync:/docs/a.md}",
     ]) {
-      assert.deepEqual(values(line), [], line);
+      assert.deepEqual(values(text), [], text);
     }
   });
 
-  it("does not find a plain ref that the next lines continue", () => {
+  it("does not find a plain ref that continues an earlier line or that the next lines continue", () => {
     assert.deepEqual(values("a: iref:/no", "  goes on", "b:", "  - iref:/no", "", "    goes on", "c: iref:/yes"), ["iref:/yes"]);
+    assert.deepEqual(values("a: some text", "  - iref:/no", "b: x"), []);
+    assert.deepEqual(values("- some text", "  - iref:/no"), []);
+  });
+
+  it("still finds the later values after a bracket that is not closed", () => {
+    assert.deepEqual(values("title: [draft", "k: iref:/yes"), ["iref:/yes"]);
   });
 });
 

@@ -6,8 +6,9 @@ This extension makes `iref:` links in comments clickable, and it shows broken li
 - Hover over a ref to see the start of its target.
 - Broken refs show in Problems. Cmd/Ctrl+. offers fixes.
 - "Copy ref" in the editor or explorer context menu copies `iref:/path#heading`.
-- In a comment, type `iref:/`, `iref:./` or `#` to get completions for paths and headings. `iref:`, `sync:` and the
-  other protocols in the config file work the same way.
+- In a comment, or in a YAML value that can be a ref, type `iref:/`, `iref:./` or `#` to get
+  completions for paths and headings. `iref:`, `sync:` and the other protocols in the config file
+  work the same way.
 - "interref: Show ref graph" opens the link graph around a file, or for the whole repo. You must
   install a viewer extension first: Draw.io Integration (`hediet.vscode-drawio`, the default), or
   for Mermaid the official Mermaid extension (`MermaidChart.vscode-mermaid-chart`) or Mermaid

@@ -8,8 +8,10 @@ import {
   isMarkdownPath,
   protocolPattern,
   resolveTarget,
+  valueSpans,
   type RefRecord,
   type Repo,
+  type Span,
 } from "@interref/core";
 import * as vscode from "vscode";
 import type { Located, Repos } from "./repos.js";
@@ -265,10 +267,15 @@ export class Completion implements vscode.CompletionItemProvider {
     const { repo, path: source } = located;
     const partial = partialRef(repo.config.protocols).exec(before);
     if (partial === null) return undefined;
-    // Only a ref in a comment counts, so offer nothing in code, strings or Markdown text.
+    // Only a ref in a comment counts, or a ref that is a whole YAML value in a file that the config
+    // names, so offer nothing in code, strings or Markdown text.
     const offset = document.offsetAt(position);
-    const comments = commentSpans(source, document.getText()) ?? [];
-    if (!comments.some((span) => span.start < offset && offset <= span.end)) return undefined;
+    const text = document.getText();
+    const inComment = (commentSpans(source, text) ?? []).some((span) => span.start < offset && offset <= span.end);
+    // A ref in a YAML value is the whole value: it starts the scalar, or comes right after its quote.
+    const refStart = offset - before.length + partial.index;
+    const startsValue = (span: Span): boolean => span.start === refStart || span.start + 1 === refStart;
+    if (!inComment && !(repo.readsYamlValues(source) && valueSpans(source, text).some(startsValue))) return undefined;
     const typedPath = partial[2] ?? "";
     const typedFragment = partial[3];
 

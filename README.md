@@ -89,15 +89,18 @@ url = "iref:/docs/auth.md"    # not a ref: it is in a string
 - In GraphQL, a `"""` description is a comment.
 - In JSON, a ref counts in a `//` or `/* */` comment (as in `tsconfig.json`).
 - In YAML, a value can also be a ref, but only in the files that the `yaml-values` key of the
-  [config file](#config-file) names. The value must be exactly one ref, and it can be plain or in
-  quotes. Examples are `spec: sync:/docs/auth.md#token-lifetime` and `- "iref:/docs/auth.md"`. An
-  item of a `[...]` or `{...}` collection also counts, as in
-  `specs: [sync:/docs/auth.md, sync:/docs/api.md]`. The ref must be the whole value, and the value
-  must be on one line. In these cases, the text is not a ref:
+  [config file](#config-file) names. interref reads these files with a YAML parser. The value must
+  be exactly one ref, and it can be plain or in quotes. Examples are
+  `spec: sync:/docs/auth.md#token-lifetime` and `- "iref:/docs/auth.md"`. An item of a `[...]` list
+  also counts, as in `specs: [sync:/docs/auth.md, sync:/docs/api.md]`, and so does a list that goes
+  across lines. The value can be on the line under its key, and it can have an anchor or a tag
+  before it. The ref must be the whole value, and the value must be on one line. In these cases,
+  the text is not a ref:
   - `note: see sync:/docs/auth.md`, because the value has other text before the ref.
   - `note: sync:/docs/auth.md, and more`, because the value has other text after the ref.
-  - A `|` block.
-  - A plain value that continues on the next line.
+  - A `|` or `>` block.
+  - A plain value that continues on the next line, or that continues the line before it.
+  - A key, as in `sync:/docs/auth.md: text`.
 
 interref finds the language from the file extension or the file name (for example `Dockerfile`,
 `Makefile`, `CMakeLists.txt`). A file with no extension can name its language in a `#!` line. A file
@@ -307,7 +310,7 @@ an excluded file still resolve.
 | Problems       | Broken refs get a red or yellow underline (`interref.diagnostics.enabled`).              |
 | Quick fix      | Cmd/Ctrl+. on a broken ref offers the suggested refs.                                |
 | Copy ref       | Right-click in an editor or the explorer. Copies `iref:/path`, plus `#slug` of the heading above the cursor in Markdown. |
-| Completion     | In a comment, type `iref:/` or `iref:./` for paths, and `#` after a Markdown path for headings. |
+| Completion     | In a comment or a YAML value that can be a ref, type `iref:/` or `iref:./` for paths, and `#` after a Markdown path for headings. |
 | Graph          | "interref: Show ref graph" (command palette, editor or explorer context menu). Pick 1 or 2 hops around the file, or the whole repo. |
 
 ### Graph preview
