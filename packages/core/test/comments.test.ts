@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { commentSpans, findRefs } from "../src/comments.js";
+import { commentSpans, findRefs, valueStartAt } from "../src/comments.js";
 import { DEFAULT_PROTOCOLS } from "../src/syntax.js";
 
 // In each text, refs that must be found point at /yes…, and refs that must not be found point at /no.
@@ -96,6 +96,37 @@ describe("findRefs in YAML values", () => {
 
   it("still finds the later values after a bracket that is not closed", () => {
     assert.deepEqual(values("title: [draft", "k: iref:/yes"), ["iref:/yes"]);
+  });
+
+  it("does not find a ref in quotes that are not closed", () => {
+    for (const text of ["a: 'iref:/docs/no.md", 'a: "iref:/docs/no.md', "a: 'iref:/docs/no.md\n", "a: '", "a: \""]) {
+      assert.deepEqual(values(text), [], text);
+    }
+  });
+});
+
+describe("valueStartAt", () => {
+  // The text before `|` is the text before the cursor.
+  const startAt = (path: string, marked: string): number | undefined => {
+    const offset = marked.indexOf("|");
+    return valueStartAt(path, marked.slice(0, offset) + marked.slice(offset + 1), offset);
+  };
+
+  it("gives the start of the value that the cursor is in, after its quote", () => {
+    assert.equal(startAt("a.yaml", "spec: sync:/do|"), 6);
+    assert.equal(startAt("a.yaml", "spec: 'sync:/do|'"), 7);
+    assert.equal(startAt("a.yaml", 'spec: "sync:/do|'), 7);
+    assert.equal(startAt("a.yaml", "- sync:|"), 2);
+  });
+
+  it("gives the start of the list item that the cursor is in", () => {
+    assert.equal(startAt("a.yaml", "specs: [sync:/a.md,sync:/|]"), 19);
+    assert.equal(startAt("a.yaml", "specs: [sync:/a.md, sync:/|]"), 20);
+  });
+
+  it("gives no start for a value on an earlier line or in a file that is not YAML", () => {
+    assert.equal(startAt("a.yaml", "a: b\n|"), undefined);
+    assert.equal(startAt("a.ts", "spec: sync:/|"), undefined);
   });
 });
 

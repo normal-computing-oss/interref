@@ -63,5 +63,6 @@ describe("formatRef", () => {
 
   it("encodes characters that would end the ref", () => {
     assert.equal(encodeRefPath("a b#(c).md"), "a%20b%23%28c%29.md");
+    assert.equal(encodeRefPath("a,b.md"), "a%2Cb.md");
   });
 });

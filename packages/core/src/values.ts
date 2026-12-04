@@ -6,7 +6,6 @@
  */
 
 import { parseAllDocuments, Scalar, visit } from "yaml";
-import type { Span } from "./comments.js";
 import { scanRefs, type RefMatch } from "./syntax.js";
 
 interface YamlScalar {
@@ -49,6 +48,9 @@ export function yamlValueRefs(text: string, protocols: readonly string[]): RefMa
   for (const scalar of yamlScalars(text)) {
     if (scalar.key || typeof scalar.value !== "string") continue;
     const quote = scalar.quoted ? 1 : 0;
+    // A quoted scalar with no closing quote is not a value: the parser still drops its last
+    // character, as if it were the quote.
+    if (scalar.quoted && (scalar.end - scalar.start < 2 || text[scalar.end - 1] !== text[scalar.start])) continue;
     const start = scalar.start + quote;
     if (text.slice(start, scalar.end - quote) !== scalar.value) continue;
     const found = scanRefs(scalar.value, protocols);
@@ -60,9 +62,19 @@ export function yamlValueRefs(text: string, protocols: readonly string[]): RefMa
 }
 
 /**
- * Returns where the plain and quoted scalars of a YAML text are written, keys too, since a ref that
- * is still being typed, such as `- sync:`, reads as a key.
+ * Returns where the text of the last scalar that starts at or before `offset` starts, after its
+ * quote, if that scalar starts on the line of `offset`. Keys count too, since a ref that is still
+ * being typed, such as `- sync:`, reads as a key. The VS Code completion offers paths only for a ref
+ * that starts there, because only a ref that is the whole value counts.
  */
-export function yamlScalarSpans(text: string): Span[] {
-  return yamlScalars(text).map(({ start, end }) => ({ start, end }));
+export function yamlValueStartAt(text: string, offset: number): number | undefined {
+  let found: number | undefined;
+  for (const scalar of yamlScalars(text)) {
+    const start = scalar.start + (scalar.quoted ? 1 : 0);
+    if (start > offset) break;
+    // Skip the empty value that the parser adds after a key, as after `- sync:`.
+    if (scalar.end > scalar.start) found = start;
+  }
+  if (found === undefined || /[\r\n]/u.test(text.slice(found, offset))) return undefined;
+  return found;
 }

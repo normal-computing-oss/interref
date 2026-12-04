@@ -12,7 +12,7 @@
 
 import { posix } from "node:path";
 import { DEFAULT_PROTOCOLS, scanRefs, type RefMatch } from "./syntax.js";
-import { yamlScalarSpans, yamlValueRefs } from "./values.js";
+import { yamlValueRefs, yamlValueStartAt } from "./values.js";
 
 /** Offsets of one comment, its markers included (UTF-16 code units). */
 export interface Span {
@@ -685,11 +685,12 @@ export function commentSpans(path: string, text: string): Span[] | undefined {
 }
 
 /**
- * Returns where the plain and quoted scalars of a YAML file are written, keys too, so that the VS
- * Code completion can offer paths for a ref that starts a value. Other files have none.
+ * In a YAML file, returns where the value that the cursor at `offset` is in starts, so that the VS
+ * Code completion can offer paths for a ref that starts a value. See `yamlValueStartAt`. Other files
+ * have none.
  */
-export function valueSpans(path: string, text: string): Span[] {
-  return languageOf(path, text) === YAML ? yamlScalarSpans(text) : [];
+export function valueStartAt(path: string, text: string, offset: number): number | undefined {
+  return languageOf(path, text) === YAML ? yamlValueStartAt(text, offset) : undefined;
 }
 
 /**
