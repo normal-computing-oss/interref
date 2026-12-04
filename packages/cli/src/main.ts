@@ -8,17 +8,13 @@ import {
   ConfigError,
   GitError,
   graphView,
-  parseFragment,
   RefGraph,
   Repo,
   scanRepo,
-  sectionLines,
-  similarSlugs,
   toDot,
   toDrawio,
   toMermaid,
   type RefRecord,
-  type ResolvedTarget,
 } from "@interref/core";
 import {
   contextBlock,
@@ -29,7 +25,6 @@ import {
   recordJson,
   refJson,
   sarif,
-  sectionOf,
   type ContextOptions,
   type JsonValue,
 } from "./format.js";
@@ -66,7 +61,7 @@ Options:
   -T N, --show-target N        Show N lines of the target, from the heading or the top
       --format F               text | json | ndjson, plus sarif for check; dot | mermaid | json | drawio for graph
       --add P                  stamp: also stamp the P: refs that have no stamp (repeat for more protocols)
-      --to <file>#<heading>    stamp: only the refs to that heading (--to <file>: to the file or its headings)
+      --to <file>              stamp: only the refs to that file and its headings
       --editor CMD             install-extension: the editor's command (default code; also cursor, windsurf, codium)
       --prerelease             install-extension: also use prereleases
       --check                  install-extension: only tell if an update is available
@@ -81,9 +76,10 @@ links and backlinks also exit 1 when a ref that they list is broken.
 Once a day, the CLI asks npm for a newer stable version. INTERREF_NO_UPDATE_CHECK=1 turns this off.
 A ref starts with a protocol name from the config file: iref: or sync: by default.
 Only heading fragments (#some-heading) are supported for now. iref is a short name for interref.
-A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target's text (iref:/a.md#b@3f9a1c2e).
-check fails when the target changes; stamp writes the new stamp once you have checked the ref.
-Stamp only the refs that you checked: --to keeps the refs to one file or heading.
+A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target file's text (iref:/a.md#b@3f9a1c2e).
+The stamp covers the whole file, also when the ref has a heading. check fails when the file changes;
+stamp writes the new stamp once you have checked the ref. Stamp only the refs that you checked:
+--to keeps the refs to one file.
 
 The guide is an Agent Skill file. Read it for best practices, or save it as a skill, for example
   ${NAME} --guide > .claude/skills/iref/SKILL.md or ${NAME} --guide > .agents/skills/iref/SKILL.md
@@ -294,42 +290,31 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   const scan = scanRepo(repo, under(roots));
   const problems = scan.records.filter((record) => record.status !== "ok");
   const errors = problems.filter((record) => record.status === "error").length;
-  // A section that changed since a stamp, and every ref in the repo to it, to a section in it or
-  // around it, or to its whole file: each one may need the change.
-  const changed = (record: RefRecord): ResolvedTarget | undefined =>
-    record.rule === "stale-stamp" ? record.target : undefined;
+  // A file that changed since a stamp, and every ref in the repo to it or to one of its headings:
+  // each one may need the change.
+  const changed = (record: RefRecord): string | undefined => (record.rule === "stale-stamp" ? record.targetPath : undefined);
   const all = roots !== undefined && problems.some((record) => changed(record) !== undefined) ? scanRepo(repo).records : scan.records;
-  const lines = (target: ResolvedTarget): { first: number; last: number } | undefined =>
-    sectionLines(repo.headings(target.path), target.fragment?.slug);
-  const refsTo = (section: ResolvedTarget): RefRecord[] => {
-    const outer = lines(section);
-    return all.filter((ref) => {
-      if (ref.target?.path !== section.path || ref.target.kind !== "file" || outer === undefined) return false;
-      // Sections are nested, so two that share a line are the same, or one is in the other.
-      const inner = lines(ref.target);
-      return inner !== undefined && inner.first < outer.last && outer.first < inner.last;
-    });
-  };
+  const refsTo = (path: string): RefRecord[] => all.filter((ref) => ref.target?.path === path && ref.target.kind === "file");
 
   if (outputFormat === "sarif") console.log(JSON.stringify(sarif(problems), null, 2));
   else if (outputFormat !== "text") {
     const json = problems.map((record) => {
-      const section = changed(record);
-      return section === undefined ? recordJson(record) : { ...recordJson(record), refs: refsTo(section).map(refJson) };
+      const path = changed(record);
+      return path === undefined ? recordJson(record) : { ...recordJson(record), refs: refsTo(path).map(refJson) };
     });
     printJson(json, outputFormat);
   } else {
     const context = contextOptions(values);
-    // The refs to a changed section show once, under its first stale stamp.
+    // The refs to a changed file show once, under its first stale stamp.
     const listed = new Set<string>();
     for (const record of problems) {
       console.log(problemLine(record));
       for (const extra of contextBlock(repo, record, context)) console.log(extra);
-      const section = changed(record);
-      if (section === undefined || listed.has(sectionOf(section))) continue;
-      listed.add(sectionOf(section));
-      console.log(`  refs to ${sectionOf(section)}:`);
-      for (const ref of refsTo(section)) console.log(`    ${location(ref)}  ${ref.raw}`);
+      const path = changed(record);
+      if (path === undefined || listed.has(path)) continue;
+      listed.add(path);
+      console.log(`  refs to ${path}:`);
+      for (const ref of refsTo(path)) console.log(`    ${location(ref)}  ${ref.raw}`);
     }
     const warnings = problems.length - errors;
     const parts = [plural(errors, "broken ref")];
@@ -339,25 +324,19 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   return errors > 0 ? 1 : 0;
 }
 
-/** The target of `stamp --to`: a file, and the slug of one of its headings after `#`. */
-function stampTarget(repo: Repo, argument: string): { path: string; slug?: string } {
+/** The file of `stamp --to`. A heading is an error: a stamp covers the whole file. */
+function stampTarget(repo: Repo, argument: string): string {
   const hash = argument.indexOf("#");
-  const path = repoPath(repo, hash < 0 ? argument : argument.slice(0, hash));
-  if (hash < 0) return { path };
-  const fragment = parseFragment(argument.slice(hash + 1));
-  if (!fragment.ok) throw new UsageError(`--to ${argument}: ${fragment.problem.message}`);
-  const { slug } = fragment.value;
-  const slugs = repo.headings(path).map((heading) => heading.slug);
-  if (!slugs.includes(slug)) {
-    const near = similarSlugs(slug, slugs)[0];
-    throw new UsageError(`--to ${argument}: no heading #${slug} in ${path}${near === undefined ? "" : `; did you mean #${near}?`}`);
+  const path = repo.relative(resolve(hash < 0 ? argument : argument.slice(0, hash)));
+  if (hash >= 0 && path !== undefined && repo.kind(path) === "file") {
+    throw new UsageError(`--to ${argument}: give the file without #heading, since a stamp covers the whole file`);
   }
-  return { path, slug };
+  return repoPath(repo, argument);
 }
 
 /**
  * Writes the current stamp of the target into each stamped ref in the paths, and into the refs of
- * the `--add` protocols that have none. `--to` keeps only the refs to one file or heading. A broken
+ * the `--add` protocols that have none. `--to` keeps only the refs to one file. A broken
  * ref is not stamped: it shows as in `check`.
  */
 function commandStamp(repo: Repo, values: Values, positionals: readonly string[]): number {
@@ -372,7 +351,7 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
   const to = values.to === undefined ? undefined : stampTarget(repo, values.to);
   const wanted = (record: RefRecord): boolean =>
     (record.stamp !== undefined || add.has(record.raw.slice(0, record.raw.indexOf(":")))) &&
-    (to === undefined || (record.targetPath === to.path && (to.slug === undefined || record.target?.fragment?.slug === to.slug)));
+    (to === undefined || record.targetPath === to);
   const scan = scanRepo(repo, under(repoPaths(repo, positionals)));
   // The new stamps, by the file that holds the refs.
   const edits = new Map<string, { record: RefRecord; stamp: string }[]>();
@@ -381,7 +360,7 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
     if (!wanted(record)) continue;
     const target = record.target;
     const usable = record.status !== "error" || record.rule === "stale-stamp";
-    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path, target.fragment?.slug) : undefined;
+    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path) : undefined;
     if (stamp === undefined) {
       // A ref to a directory has no stamp; only a ref that already has one is an error.
       if (record.status === "error") {

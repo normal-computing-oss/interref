@@ -147,20 +147,21 @@ suggest the nearest correct slug.
 
 ### Stamps
 
-A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target's text. It records
-the text that someone checked the ref against. When that text changes, `interref check` fails on the
-ref (`stale-stamp`), so that someone reads the change and updates the file that holds the ref.
+A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target file's text. It
+records the text that someone checked the ref against. When that text changes, `interref check`
+fails on the ref (`stale-stamp`), so that someone reads the change and updates the file that holds
+the ref.
 
 ```typescript
 // TTL must match the docs: sync:/docs/auth.md#token-lifetime@f24671a0
 ```
 
-- With a heading fragment, the stamp covers the section: the heading and its subsections, up to the
-  next heading of the same or a higher level. Without one, it covers the whole file. A directory, or
-  a file that is binary or cannot be read, has no stamp (`invalid-stamp`).
+- The stamp always covers the whole file. A heading fragment does not change this: a change
+  anywhere in the file makes the stamp stale. A directory, or a file that is binary or cannot be
+  read, has no stamp (`invalid-stamp`).
 - A byte order mark, line ends, trailing spaces and blank lines do not count. Neither do stamps,
   refs in comments, comments that hold only refs, and the spaces next to them. Thus adding a ref to
-  a section, or stamping one, does not make the stamps of other refs to it stale.
+  a file, or stamping one, does not make the stamps of other refs to it stale.
 - The other text of comments counts, doc comments and docstrings too: a changed docstring makes the
   stamps of the refs to its file stale, also when the docstring holds a ref.
 - A ref without a stamp works as before: a change to its target does not fail the check.
@@ -177,23 +178,22 @@ src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime  stamped @f24671a0
 2 refs stamped (3 refs in 3 files)
 ```
 
-After a change to the section, `interref check` shows each stale stamp. Under the first one of a
-section, it lists every ref in the repo to that section, also those without a stamp, and the refs to
-a section in it or around it and to its whole file:
+After a change to the file, `interref check` shows each stale stamp. Under the first one of a file,
+it lists every ref in the repo to that file or to one of its headings, also those without a stamp:
 
 ```console
 $ interref check
-config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
-  refs to docs/auth.md#token-lifetime:
+config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
+  refs to docs/auth.md:
     config/auth.yaml:3:9  sync:/docs/auth.md#token-lifetime@f24671a0
     src/auth/notes.py:1:7  iref:/docs/auth.md#token-lifetime
     src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0
-src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
+src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
 2 broken refs (3 refs in 5 files)
 ```
 
 With `--format json`, each record has its `stamp`, and a stale one also has the list of `refs` to
-the section.
+the file.
 
 To see what changed, find the commit that wrote the stamp, then compare the target with it:
 
@@ -203,11 +203,11 @@ git diff <that commit> -- docs/auth.md
 ```
 
 Update each file in the list to agree with the new text. Then stamp only the refs that you
-checked: `--to` keeps the refs to one file, or to one heading with `#`. A heading that the file does
-not have is an error.
+checked: `--to` keeps the refs to one file and its headings. `--to` with a `#heading` is an error,
+because the stamp covers the whole file.
 
 ```console
-$ interref stamp src/auth/session.ts config/auth.yaml --to docs/auth.md#token-lifetime
+$ interref stamp src/auth/session.ts config/auth.yaml --to docs/auth.md
 config/auth.yaml:3:9  sync:/docs/auth.md#token-lifetime@f24671a0  @f24671a0 -> @9c41e7b2
 src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0  @f24671a0 -> @9c41e7b2
 2 refs stamped (2 refs in 2 files)
@@ -230,7 +230,7 @@ src/auth/session.ts:3:5  error  iref:/docs/auth.md#tokn  no heading #tokn in doc
 | Command                               | Output                                                                   |
 | ------------------------------------- | ------------------------------------------------------------------------ |
 | `interref check [<path>...]`          | Broken refs in the repo, or under the paths. Exit 1 if any.              |
-| `interref stamp <path>... [--to <file>]` | Write the current [stamp](#stamps) into the stamped refs in the paths, or only into those to `<file>` (or `<file>#<heading>`). `--add P` also stamps the `P:` refs that have none. |
+| `interref stamp <path>... [--to <file>]` | Write the current [stamp](#stamps) into the stamped refs in the paths, or only into those to `<file>` and its headings. `--add P` also stamps the `P:` refs that have none. |
 | `interref links <file>... [--to <file>]` | Refs that the files hold and where each one goes.                     |
 | `interref backlinks <path>...`        | Refs in the repo that point at the files or directories.                 |
 | `interref graph [<file>]`             | The link graph: `--format dot` (default), `mermaid`, `json` or `drawio`. |

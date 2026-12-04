@@ -1,6 +1,6 @@
 export { commentSpans, findRefs, valueSpans } from "./comments.js";
 export type { Span } from "./comments.js";
-export { checkRef, checkText, editDistance, scanRepo, similarPaths, similarSlugs } from "./check.js";
+export { checkRef, checkText, editDistance, scanRepo, similarPaths } from "./check.js";
 export type { RefRecord, RepoScan, ResolvedTarget, Status } from "./check.js";
 export { CONFIG_FILES, ConfigError, DEFAULT_CONFIG, excluder, globToRegExp, loadConfig, parseConfig } from "./config.js";
 export type { Config, RuleSetting } from "./config.js";
@@ -14,6 +14,5 @@ export { findRepoRoot, GitError, readTextFromDisk, Repo } from "./repo.js";
 export type { EntryKind, TextReader } from "./repo.js";
 export { encodeRefPath, formatRef, parseFragment, resolveTarget, RULE_SEVERITY } from "./resolve.js";
 export type { HeadingFragment, PathStyle, Problem, Result, RuleId, Severity, Target } from "./resolve.js";
-export { sectionLines } from "./stamp.js";
 export { DEFAULT_PROTOCOLS, LineIndex, protocolPattern, scanRefs } from "./syntax.js";
 export type { RefMatch } from "./syntax.js";

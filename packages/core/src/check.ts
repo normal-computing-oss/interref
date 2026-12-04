@@ -85,13 +85,6 @@ export function similarPaths(repo: Repo, path: string): string[] {
   return closest(path, siblings, Math.max(2, Math.floor(posix.basename(path).length / 3)));
 }
 
-/** Slugs that the author probably meant: a near spelling, or a longer slug that starts with `slug`. */
-export function similarSlugs(slug: string, slugs: readonly string[]): string[] {
-  const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
-  const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
-  return [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
-}
-
 /** Checks one ref written in `source` (a repo-relative path), with the rule settings of the config. */
 export function checkRef(repo: Repo, source: string, written: RefMatch, lines: LineIndex): RefRecord {
   const match = literalPath(repo, source, written);
@@ -174,7 +167,10 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
     const headings = repo.headings(path);
     const heading = headings.find((candidate) => candidate.slug === slug);
     if (heading === undefined) {
-      const near = similarSlugs(slug, headings.map((candidate) => candidate.slug));
+      const slugs = headings.map((candidate) => candidate.slug);
+      const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
+      const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
+      const near = [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
       const hint = near[0] === undefined ? "" : `; did you mean #${near[0]}?`;
       return problem(
         "missing-anchor",
@@ -186,17 +182,14 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
     target = { ...target, line: heading.line };
   }
 
+  // A stamp covers the whole file, also in a ref to one of its headings.
   if (match.stamp !== undefined) {
-    const slug = target.fragment?.slug;
-    const stamp = kind === "file" ? repo.stamp(path, slug) : undefined;
+    const stamp = kind === "file" ? repo.stamp(path) : undefined;
     if (stamp === undefined) {
       const what = kind === "directory" ? "a directory" : "a file that is binary or cannot be read";
       return problem("invalid-stamp", `${what} has no stamp`, [format(path, kind)], target);
     }
-    if (stamp !== match.stamp) {
-      const section = slug === undefined ? path : `${path}#${slug}`;
-      return problem("stale-stamp", `${section} changed since this ref was stamped`, [], target);
-    }
+    if (stamp !== match.stamp) return problem("stale-stamp", `${path} changed since this ref was stamped`, [], target);
   }
 
   if (warning !== undefined) return problem(warning.rule, warning.message, [], target);
