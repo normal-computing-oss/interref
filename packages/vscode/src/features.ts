@@ -8,6 +8,7 @@ import {
   isMarkdownPath,
   protocolPattern,
   resolveTarget,
+  valueStartAt,
   type RefRecord,
   type Repo,
 } from "@interref/core";
@@ -263,12 +264,22 @@ export class Completion implements vscode.CompletionItemProvider {
     const located = await this.repos.locate(document.uri);
     if (located === undefined) return undefined;
     const { repo, path: source } = located;
-    const partial = partialRef(repo.config.protocols).exec(before);
-    if (partial === null) return undefined;
-    // Only a ref in a comment counts, so offer nothing in code, strings or Markdown text.
+    // Only a ref in a comment counts, or a ref that is a whole YAML value in a file that the config
+    // names, so offer nothing in code, strings or Markdown text.
     const offset = document.offsetAt(position);
-    const comments = commentSpans(source, document.getText()) ?? [];
-    if (!comments.some((span) => span.start < offset && offset <= span.end)) return undefined;
+    const text = document.getText();
+    const pattern = partialRef(repo.config.protocols);
+    let partial: RegExpExecArray | null = null;
+    if ((commentSpans(source, text) ?? []).some((span) => span.start < offset && offset <= span.end)) {
+      partial = pattern.exec(before);
+    } else if (repo.readsYamlValues(source)) {
+      // A ref in a YAML value is the whole value: it starts the value that the cursor is in, after
+      // its quote. Read from that start, so that an earlier item of a `[...]` list is not part of it.
+      const start = valueStartAt(source, text, offset);
+      const match = start === undefined ? null : pattern.exec(text.slice(start, offset));
+      if (match?.index === 0) partial = match;
+    }
+    if (partial === null) return undefined;
     const typedPath = partial[2] ?? "";
     const typedFragment = partial[3];
 

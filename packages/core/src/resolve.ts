@@ -116,9 +116,12 @@ export function parseFragment(encoded: string): Result<HeadingFragment> {
   return { ok: true, value: { kind: "heading", slug: fragment } };
 }
 
-const UNSAFE_PATH_CHAR = /[\s%#"'`<>()[\]{}]/gu;
+const UNSAFE_PATH_CHAR = /[\s%#"'`<>()[\]{},]/gu;
 
-/** Percent-encodes the characters that would end a ref or change its meaning. */
+/**
+ * Percent-encodes the characters that would end a ref or change its meaning. A `,` ends a ref in a
+ * YAML `[...]` or `{...}` value, and a `,` at the end of a ref is dropped as punctuation.
+ */
 export function encodeRefPath(path: string): string {
   return path.replace(UNSAFE_PATH_CHAR, (ch) =>
     Array.from(new TextEncoder().encode(ch), (byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join(""),

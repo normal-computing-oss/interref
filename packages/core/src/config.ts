@@ -3,11 +3,12 @@
  *
  *     exclude = ["vendor/**", "**\/*.min.js"]
  *     protocols = ["iref", "sync"]
+ *     yaml-values = ["model/**\/*.yaml"]
  *
  *     [rules]
  *     target-ignored = "warn"
  *
- * A `.json` file holds the same keys: `{ "exclude": [...], "protocols": [...], "rules": {...} }`.
+ * A `.json` file holds the same keys: `{ "exclude": [...], "protocols": [...], "yaml-values": [...], "rules": {...} }`.
  */
 
 import { join } from "node:path";
@@ -24,10 +25,15 @@ export interface Config {
   readonly exclude: readonly string[];
   /** The names before `:` that start a ref, for example `iref` in `iref:/a.md`. */
   readonly protocols: readonly string[];
+  /**
+   * Globs of the YAML files in which a value can be a ref, not only a comment. The whole value must
+   * be one ref.
+   */
+  readonly yamlValues: readonly string[];
   readonly rules: Readonly<Partial<Record<RuleId, RuleSetting>>>;
 }
 
-export const DEFAULT_CONFIG: Config = { exclude: [], protocols: DEFAULT_PROTOCOLS, rules: {} };
+export const DEFAULT_CONFIG: Config = { exclude: [], protocols: DEFAULT_PROTOCOLS, yamlValues: [], rules: {} };
 
 export class ConfigError extends Error {}
 
@@ -75,6 +81,7 @@ export function parseConfig(text: string, file = "interref.toml"): Config {
 function parseTomlConfig(text: string, file: string): Config {
   const exclude: string[] = [];
   let protocols: string[] | undefined;
+  const yamlValues: string[] = [];
   const rules: Partial<Record<RuleId, RuleSetting>> = {};
   let table = "";
   const lines = text.split(/\r?\n/u);
@@ -93,7 +100,7 @@ function parseTomlConfig(text: string, file: string): Config {
     const key = pair[1];
     let value = pair[2];
 
-    if (table === "" && (key === "exclude" || key === "protocols")) {
+    if (table === "" && (key === "exclude" || key === "protocols" || key === "yaml-values")) {
       // Arrays may span lines: keep reading until the closing bracket.
       while (!value.trimEnd().endsWith("]") && i + 1 < lines.length) {
         i++;
@@ -104,6 +111,7 @@ function parseTomlConfig(text: string, file: string): Config {
       if (array?.[1] === undefined) throw new ConfigError(`${where}: ${key} must be an array of strings`);
       const items = (array[1].match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^,\s]+/gu) ?? []).map((item) => parseString(item, where));
       if (key === "exclude") exclude.push(...items);
+      else if (key === "yaml-values") yamlValues.push(...items);
       else {
         checkProtocols(items, where);
         protocols = items;
@@ -117,7 +125,7 @@ function parseTomlConfig(text: string, file: string): Config {
       throw new ConfigError(`${where}: unknown key ${key}`);
     }
   }
-  return { exclude, protocols: protocols ?? DEFAULT_PROTOCOLS, rules };
+  return { exclude, protocols: protocols ?? DEFAULT_PROTOCOLS, yamlValues, rules };
 }
 
 const isStringArray = (value: unknown): value is string[] =>
@@ -135,11 +143,13 @@ function parseJsonConfig(text: string, file: string): Config {
   if (!isObject(data)) throw new ConfigError(`${file}: expected an object`);
   const exclude: string[] = [];
   let protocols: readonly string[] = DEFAULT_PROTOCOLS;
+  const yamlValues: string[] = [];
   const rules: Partial<Record<RuleId, RuleSetting>> = {};
   for (const [key, value] of Object.entries(data)) {
-    if (key === "exclude" || key === "protocols") {
+    if (key === "exclude" || key === "protocols" || key === "yaml-values") {
       if (!isStringArray(value)) throw new ConfigError(`${file}: ${key} must be an array of strings`);
       if (key === "exclude") exclude.push(...value);
+      else if (key === "yaml-values") yamlValues.push(...value);
       else {
         checkProtocols(value, file);
         protocols = value;
@@ -157,7 +167,7 @@ function parseJsonConfig(text: string, file: string): Config {
       throw new ConfigError(`${file}: unknown key ${key}`);
     }
   }
-  return { exclude, protocols, rules };
+  return { exclude, protocols, yamlValues, rules };
 }
 
 /**

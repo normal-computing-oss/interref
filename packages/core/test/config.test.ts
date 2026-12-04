@@ -27,6 +27,12 @@ describe("parseConfig", () => {
     assert.deepEqual(parseConfig('protocols = ["ref", "nref"]').protocols, ["ref", "nref"]);
   });
 
+  it("reads yaml-values", () => {
+    assert.deepEqual(parseConfig('yaml-values = ["model/**",\n  "config/*.yaml"]').yamlValues, ["model/**", "config/*.yaml"]);
+    assert.deepEqual(parseConfig("").yamlValues, []);
+    assert.throws(() => parseConfig('yaml-values = "model/**"'), ConfigError);
+  });
+
   it("rejects unknown keys, rules and settings", () => {
     assert.throws(() => parseConfig("include = []"), ConfigError);
     assert.throws(() => parseConfig('[rules]\nline-reff = "off"'), ConfigError);
@@ -39,10 +45,15 @@ describe("parseConfig", () => {
 
   it("reads JSON when the file name ends in .json", () => {
     const config = parseConfig(
-      JSON.stringify({ exclude: ["vendor/**"], protocols: ["sync"], rules: { "target-ignored": "off" } }),
+      JSON.stringify({ exclude: ["vendor/**"], protocols: ["sync"], "yaml-values": ["model/**"], rules: { "target-ignored": "off" } }),
       ".interref.json",
     );
-    assert.deepEqual(config, { exclude: ["vendor/**"], protocols: ["sync"], rules: { "target-ignored": "off" } });
+    assert.deepEqual(config, {
+      exclude: ["vendor/**"],
+      protocols: ["sync"],
+      yamlValues: ["model/**"],
+      rules: { "target-ignored": "off" },
+    });
     assert.deepEqual(parseConfig("{}", "interref.json"), DEFAULT_CONFIG);
   });
 

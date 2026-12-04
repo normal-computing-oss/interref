@@ -45,6 +45,12 @@ comment marker does not start a comment. To add a language, add an entry to `EXT
 `NAMES`, and reuse a language that has the same rules or make one with `language(...)`. Add a test
 to `packages/core/test/comments.test.ts` with a ref in a comment and a ref in a string.
 
+In the YAML files that the config names in `yaml-values`, a whole value can also be a ref. To find
+the values, `packages/core/src/values.ts` uses the [`yaml`](https://eemeli.org/yaml/) parser, which
+has no dependencies of its own. esbuild bundles it into the CLI and the extension, so both packages
+ship its license in `THIRD-PARTY-NOTICES`. When a bundle takes in another package, add its license
+there too.
+
 To check the lexer on real code, compare it with Shiki, which has the TextMate grammars of VS Code.
 Shiki is a dev dependency only: it is not in the CLI or the extension.
 
@@ -66,8 +72,8 @@ the lexer, on repos that use the languages you changed.
 That file is the whole npm package, so it has no dependencies at run time. esbuild also writes the
 version from `package.json` into the bundle, for `--version` and the update check, and the agent
 guide `skills/iref/SKILL.md`, for `--guide`. It adds the version to the guide's frontmatter as
-`metadata.interref-version`, so do not write a `metadata` key in `SKILL.md`. `prepack` copies the repo README and LICENSE into
-`packages/cli`, so the npm page shows the README.
+`metadata.interref-version`, so do not write a `metadata` key in `SKILL.md`. `prepack` copies the repo README, LICENSE and
+THIRD-PARTY-NOTICES into `packages/cli`, so the npm page shows the README.
 `scripts/npm-readme.mjs` changes the relative links in the copy to GitHub URLs.
 
 `packages/cli/src/update.ts` has the network code. The update check reads the `latest` dist-tag

@@ -55,8 +55,9 @@ only to the page.
 
 ## Put the ref in a comment
 
-A ref counts only in a comment. The same text in a string, in code or in
-Markdown body text is not a ref.
+A ref counts only in a comment, with one exception: in the YAML files that
+the config names, a value can also be a ref (see below). The same text in a
+string, in code or in Markdown body text is not a ref.
 
 | File | Where to put the ref |
 |---|---|
@@ -68,6 +69,12 @@ Markdown body text is not a ref.
 
 Do not put a ref in a docstring that the program shows to users, for example
 an `argparse` description that uses `__doc__`.
+
+In the YAML files that the `yaml-values` key of the config file names, a value
+can also be a ref. The value must be exactly one ref, and it can be plain or in
+quotes, for example `spec: sync:/docs/auth.md#token-lifetime`. An item of a
+`[...]` list also counts. The ref must be the whole value, and the value must
+be on one line. A key and a `|` or `>` block are not refs.
 
 A file type that interref does not know (for example `.txt`) has no refs.
 
@@ -130,9 +137,10 @@ lines around each ref), `-T N` (show the first N lines of the target),
 
 ### Add refs
 
-1. Read the config file at the repo root for `protocols` and `exclude`. Its
-   name is `interref.toml`, `.interref.toml`, `interref.json` or
-   `.interref.json`. It is an error to have two config files.
+1. Read the config file at the repo root, and find the values of
+   `protocols`, `exclude` and `yaml-values`. Its name is `interref.toml`,
+   `.interref.toml`, `interref.json` or `.interref.json`. It is an error to
+   have two config files.
 2. For each link, find the downstream file and the most specific target
    heading.
 3. Write the ref in a comment in the downstream file. Match the comment style

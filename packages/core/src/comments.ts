@@ -6,11 +6,13 @@
  * marker does not start a comment. The lexer is not a parser. It knows enough of each language to
  * tell a comment from a string, which is the only question that it has to answer. The language comes
  * from the file name, or from the `#!` line of a file that has no known extension. A file of an
- * unknown language has no comments, so it has no refs.
+ * unknown language has no comments, so it has no refs. In the YAML files that the config names, a
+ * value can also be a ref, if the whole value is one ref (see `values.ts`).
  */
 
 import { posix } from "node:path";
 import { DEFAULT_PROTOCOLS, scanRefs, type RefMatch } from "./syntax.js";
+import { yamlValueRefs, yamlValueStartAt } from "./values.js";
 
 /** Offsets of one comment, its markers included (UTF-16 code units). */
 export interface Span {
@@ -682,8 +684,26 @@ export function commentSpans(path: string, text: string): Span[] | undefined {
   return comments;
 }
 
-/** Returns every ref in the comments of `text`, in order. `path` selects the language. */
-export function findRefs(path: string, text: string, protocols: readonly string[] = DEFAULT_PROTOCOLS): RefMatch[] {
+/**
+ * In a YAML file, returns where the value that the cursor at `offset` is in starts, so that the VS
+ * Code completion can offer paths for a ref that starts a value. See `yamlValueStartAt`. Other files
+ * have none.
+ */
+export function valueStartAt(path: string, text: string, offset: number): number | undefined {
+  return languageOf(path, text) === YAML ? yamlValueStartAt(text, offset) : undefined;
+}
+
+/**
+ * Returns every ref in the comments of `text`, in order. `path` selects the language. If `values`
+ * is true and the file is YAML, it also returns the refs that are the whole value of a scalar,
+ * plain or in quotes.
+ */
+export function findRefs(
+  path: string,
+  text: string,
+  protocols: readonly string[] = DEFAULT_PROTOCOLS,
+  values = false,
+): RefMatch[] {
   if (!protocols.some((name) => text.includes(`${name}:`))) return [];
   const refs: RefMatch[] = [];
   for (const span of commentSpans(path, text) ?? []) {
@@ -691,5 +711,6 @@ export function findRefs(path: string, text: string, protocols: readonly string[
       refs.push({ ...ref, start: ref.start + span.start, end: ref.end + span.start });
     }
   }
-  return refs;
+  if (!values || languageOf(path, text) !== YAML) return refs;
+  return [...refs, ...yamlValueRefs(text, protocols)].sort((a, b) => a.start - b.start);
 }

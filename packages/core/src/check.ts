@@ -178,12 +178,13 @@ export function checkRef(repo: Repo, source: string, match: RefMatch, lines: Lin
 }
 
 /**
- * Scans and checks every ref in the comments of one file. A file that the config excludes, or
- * whose language is not known, has none.
+ * Scans and checks every ref in the comments of one file. If the file is a YAML file that the
+ * config names in `yaml-values`, it also scans and checks the refs in the YAML values. A file has
+ * no refs if the config excludes it or if its language is not known.
  */
 export function checkText(repo: Repo, source: string, text: string): RefRecord[] {
   if (repo.isExcluded(source)) return [];
-  const matches = findRefs(source, text, repo.config.protocols);
+  const matches = findRefs(source, text, repo.config.protocols, repo.readsYamlValues(source));
   if (matches.length === 0) return [];
   const lines = new LineIndex(text);
   return matches.map((match) => checkRef(repo, source, match, lines));

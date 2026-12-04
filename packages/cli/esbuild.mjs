@@ -25,5 +25,8 @@ await build({
     INTERREF_VERSION: JSON.stringify(manifest.version),
     INTERREF_GUIDE: JSON.stringify(guide),
   },
+  // The yaml package that core uses is CommonJS, and it requires Node modules such as `process`.
+  // An ES module has no `require`, so the bundle makes one.
+  banner: { js: 'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);' },
   logLevel: "warning",
 });
