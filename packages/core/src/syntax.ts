@@ -27,7 +27,15 @@ export interface RefMatch {
   readonly path: string;
   /** The fragment without `#`, or undefined when the ref has no fragment. */
   readonly fragment: string | undefined;
+  /** The stamp without `@`, or undefined when the ref has no stamp. */
+  readonly stamp: string | undefined;
 }
+
+/**
+ * A stamp ends a ref: `@` and 8 hex digits of the SHA-256 of the target's text (see `stamp.ts`).
+ * A path or a fragment comes before it, so `iref:@3f9a1c2e` is a bare path, as it was before stamps.
+ */
+const STAMP = /(?<=[^:#])@([0-9a-f]{8})$/u;
 
 const TRAILING_PUNCTUATION = /[.,;:!?]$/u;
 
@@ -63,14 +71,17 @@ export function scanRefs(text: string, protocols: readonly string[] = DEFAULT_PR
     const raw = trimRef(text, start, match[0], prefixLength);
     // A prefix with no path and no fragment, such as `# iref: ` in Python, is not a ref.
     if (raw.length === prefixLength) continue;
-    const hash = raw.indexOf("#");
+    const stamp = STAMP.exec(raw)?.[1];
+    const target = stamp === undefined ? raw : raw.slice(0, -stamp.length - 1);
+    const hash = target.indexOf("#");
     refs.push({
       raw,
       protocol,
       start,
       end: start + raw.length,
-      path: hash < 0 ? raw.slice(prefixLength) : raw.slice(prefixLength, hash),
-      fragment: hash < 0 ? undefined : raw.slice(hash + 1),
+      path: hash < 0 ? target.slice(prefixLength) : target.slice(prefixLength, hash),
+      fragment: hash < 0 ? undefined : target.slice(hash + 1),
+      stamp,
     });
   }
   return refs;

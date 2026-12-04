@@ -4,7 +4,8 @@ This extension makes `iref:` links in comments clickable, and it shows broken li
 
 - Cmd/Ctrl+click a ref to open its target. A heading fragment opens the file at that heading.
 - Hover over a ref to see the start of its target.
-- Broken refs show in Problems. Cmd/Ctrl+. offers fixes.
+- Broken refs and stale stamps show in Problems. Cmd/Ctrl+. offers fixes. After you check a ref with a
+  stale stamp, run `interref stamp <file> --to <target>` to write the new stamp.
 - "Copy ref" in the editor or explorer context menu copies `iref:/path#heading`.
 - In a comment, or in a YAML value that can be a ref, type `iref:/`, `iref:./` or `#` to get
   completions for paths and headings. `iref:`, `sync:` and the other protocols in the config file
