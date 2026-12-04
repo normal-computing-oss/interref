@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** interref: outgoing refs, backlinks, broken refs and the link graph of a git repo. */
 
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -375,9 +375,10 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
     edits.set(record.source.path, list);
   }
 
-  // The files written so far, by their real path. A symlink is not written through: the file that it
-  // points to is written when it is in the paths too. A file that two paths reach is written once:
-  // a second write would put its stamps at the offsets of the text before the first.
+  // The files written so far, by their device and inode (a hard link has its own real path), or by
+  // their real path where the file system gives no inode. A symlink is not written through: the file
+  // that it points to is written when it is in the paths too. A file that two paths reach is written
+  // once: a second write would put its stamps at the offsets of the text before the first.
   const written = new Map<string, string>();
   let stamped = 0;
   let refused = 0;
@@ -391,7 +392,8 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
       }
       continue;
     }
-    const real = realpathSync.native(file);
+    const { dev, ino } = statSync(file, { bigint: true });
+    const real = ino === 0n ? realpathSync.native(file) : `${dev}:${ino}`;
     const same = written.get(real);
     if (same !== undefined) {
       console.log(`${path}  not stamped: the same file as ${same}`);

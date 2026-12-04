@@ -46,6 +46,50 @@ describe("stamps", () => {
     assert.notEqual(stamp(note.replace("configurable", "fixed")), stamp(note));
   });
 
+  it("does not count a line of a doc comment that holds only a ref and the comment's leader", () => {
+    const code = (comment: string): string => stamp(`${comment}\nexport const TTL = 15;\n`, "src/model.ts");
+    const plain = code("/**\n * Token lifetime.\n */");
+    assert.equal(code("/**\n * Token lifetime.\n * sync:/docs/spec.md@3f9a1c2e\n */"), plain);
+    assert.equal(code("/**\n * Token lifetime.\n * - sync:/docs/spec.md iref:/docs/a.md\n */"), plain);
+    assert.equal(stamp("/* Token lifetime.\n * iref:/a.md\n */\nx;\n", "src/a.c"), stamp("/* Token lifetime.\n */\nx;\n", "src/a.c"));
+    // A ref on a line that holds only the leader, and a line with the leader alone, do not count.
+    const separated = "/**\n * Token lifetime.\n *\n * Details.\n */";
+    assert.equal(code(separated.replace(" *\n", " * sync:/docs/spec.md\n")), code(separated));
+    assert.equal(code(separated), code("/**\n * Token lifetime.\n * Details.\n */"));
+    assert.equal(code(separated.replaceAll("\n", "\r")), code(separated));
+    // The words on the line of a ref still count.
+    assert.notEqual(code("/**\n * Token lifetime.\n * See sync:/docs/spec.md\n */"), plain);
+  });
+
+  it("does not count a comment that holds only refs and markers that have letters", () => {
+    const same = (path: string, code: string, comment: string): void => {
+      assert.equal(stamp(`${code}${comment}\n`, path), stamp(code, path), `${path}: ${comment}`);
+    };
+    same("run.bat", "@echo off\nset TTL=15\n", "REM iref:/a.py");
+    same("run.bat", "@echo off\nset TTL=15\n", "@rem iref:/a.py");
+    same("model.vb", "Dim ttl = 15\n", "Rem iref:/a.py");
+    same("model.rb", "TTL = 15\n", "=begin\niref:/a.py\n=end");
+    same("model.pl", "my $ttl = 15;\n", "=pod\n\niref:/a.py\n\n=cut");
+    same("model.pl", "my $ttl = 15;\n", "=begin comment\n\niref:/a.py\n\n=end comment\n\n=cut");
+    same("model.pl", "my $ttl = 15;\n", "=for comment iref:/a.py\n\n=cut");
+    same("model.py", "TTL = 15\n", 'r"""iref:/a.py"""');
+    // A marker word that is not at the start or the end of the comment still counts.
+    assert.notEqual(stamp("x = 1\n# rem iref:/a.py\n", "model.py"), stamp("x = 1\n", "model.py"));
+    assert.notEqual(stamp("TTL = 15\n=head1 NAME\niref:/a.py\n=cut\n", "model.pl"), stamp("TTL = 15\n", "model.pl"));
+  });
+
+  it("finds the comments after it removes a byte order mark", () => {
+    const model = '"""sync:/docs/spec.md"""\nx = 1\n';
+    assert.equal(stamp(`\uFEFF${model}`, "src/model.py"), stamp(model, "src/model.py"));
+    assert.equal(stamp(model, "src/model.py"), sha("x = 1"));
+  });
+
+  it("finds the same comments as check when a string holds a lone line end", () => {
+    // check finds this ref, so stamp writes a stamp into it: the stamp of the file must not change.
+    const code = 'char *s = "a\r"; // sync:/docs/spec.md\nint y;\n';
+    assert.equal(stamp(code.replace("spec.md", "spec.md@3f9a1c2e"), "src/a.c"), stamp(code, "src/a.c"));
+  });
+
   it("leaves out the stamps of the refs in the values of a YAML file, but not the refs", () => {
     const yaml = (ref: string): string[] => stampLines("model/limits.yaml", `tokens:\n  spec: ${ref}\n`, DEFAULT_PROTOCOLS, true);
     assert.deepEqual(yaml("sync:/docs/spec.md#tokens@3f9a1c2e"), yaml("sync:/docs/spec.md#tokens"));

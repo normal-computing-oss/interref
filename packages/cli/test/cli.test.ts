@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -319,6 +319,39 @@ describe("stamp writes each file once, and only valid UTF-8", () => {
       `# sync:/docs/spec.md#tokens@${spec}\nTOKEN_MINUTES = 15  # sync:/docs/spec.md#sessions@${spec}\n`,
     );
     assert.deepEqual(readFileSync(join(repo, "src/latin1.py")), latin1);
+  });
+});
+
+describe("stamp writes a file that two hard links reach once", () => {
+  let repo = "";
+  const spec = createHash("sha256").update("# Spec").digest("hex").slice(0, 8);
+
+  before(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-stamp-links-")));
+    mkdirSync(join(repo, "docs"));
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "docs/spec.md"), "# Spec\n");
+    writeFileSync(join(repo, "src/a.py"), "# sync:/docs/spec.md\n");
+    linkSync(join(repo, "src/a.py"), join(repo, "src/b.py"));
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+  });
+
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("stamps the refs of the first path, and skips the second", () => {
+    const result = spawnSync(process.execPath, [CLI, "stamp", "src", "--add", "sync"], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(
+      result.stdout,
+      [
+        `src/a.py:1:3  sync:/docs/spec.md  stamped @${spec}`,
+        "src/b.py  not stamped: the same file as src/a.py",
+        "1 ref stamped (2 refs in 2 files)",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(readFileSync(join(repo, "src/b.py"), "utf8"), `# sync:/docs/spec.md@${spec}\n`);
   });
 });
 
