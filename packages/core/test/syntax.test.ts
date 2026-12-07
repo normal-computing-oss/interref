@@ -11,6 +11,25 @@ describe("scanRefs", () => {
     assert.deepEqual(raws("-- mirrored in iref:/src/models/user.py"), ["iref:/src/models/user.py"]);
   });
 
+  it("splits a stamp off the end of a ref, and reads a ref without one as before", () => {
+    const parts = (text: string): unknown[] =>
+      scanRefs(text).map((ref) => [ref.raw, ref.path, ref.fragment, ref.stamp]);
+    assert.deepEqual(parts("sync:/a.md#b@3f9a1c2e iref:/a.md@3f9a1c2e."), [
+      ["sync:/a.md#b@3f9a1c2e", "/a.md", "b", "3f9a1c2e"],
+      ["iref:/a.md@3f9a1c2e", "/a.md", undefined, "3f9a1c2e"],
+    ]);
+    assert.deepEqual(parts("iref:/a.md#b iref:/lib/@scope/x.ts iref:/a@3F9A1C2E"), [
+      ["iref:/a.md#b", "/a.md", "b", undefined],
+      ["iref:/lib/@scope/x.ts", "/lib/@scope/x.ts", undefined, undefined],
+      ["iref:/a@3F9A1C2E", "/a@3F9A1C2E", undefined, undefined],
+    ]);
+    // With nothing before `@`, there is no stamp, so the ref is wrong as it was before stamps.
+    assert.deepEqual(parts("iref:@3f9a1c2e iref:/a.md#@3f9a1c2e"), [
+      ["iref:@3f9a1c2e", "@3f9a1c2e", undefined, undefined],
+      ["iref:/a.md#@3f9a1c2e", "/a.md", "@3f9a1c2e", undefined],
+    ]);
+  });
+
   it("splits path and fragment", () => {
     const [ref] = scanRefs("x iref:../api.md#auth y");
     assert.equal(ref?.path, "../api.md");

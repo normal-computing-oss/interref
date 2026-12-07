@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** interref: outgoing refs, backlinks, broken refs and the link graph of a git repo. */
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -21,7 +21,9 @@ import {
   describeTarget,
   location,
   printJson,
+  problemLine,
   recordJson,
+  refJson,
   sarif,
   type ContextOptions,
   type JsonValue,
@@ -48,6 +50,7 @@ Commands:
   links <file>... [--to <file>]  Refs written in the files, optionally only those that reach <file>
   backlinks <path>...          Refs in the repo that point at the files or directories
   check [<path>...]            Report broken refs in the repo or under the paths
+  stamp <path>... [--to <file>]  Write the current stamp of the target into each stamped ref in the paths
   graph [<file>]               Export the link graph, whole repo or around one file (> x.drawio)
   install-extension            Install or update the VS Code extension from the newest GitHub release
 
@@ -57,6 +60,8 @@ Options:
   -C N, -A N, -B N             Show N lines of context around each ref where it is written
   -T N, --show-target N        Show N lines of the target, from the heading or the top
       --format F               text | json | ndjson, plus sarif for check; dot | mermaid | json | drawio for graph
+      --add P                  stamp: also stamp the P: refs that have no stamp (repeat for more protocols)
+      --to <file>              stamp: only the refs to that file and its headings
       --editor CMD             install-extension: the editor's command (default code; also cursor, windsurf, codium)
       --prerelease             install-extension: also use prereleases
       --check                  install-extension: only tell if an update is available
@@ -71,6 +76,10 @@ links and backlinks also exit 1 when a ref that they list is broken.
 Once a day, the CLI asks npm for a newer stable version. INTERREF_NO_UPDATE_CHECK=1 turns this off.
 A ref starts with a protocol name from the config file: iref: or sync: by default.
 Only heading fragments (#some-heading) are supported for now. iref is a short name for interref.
+A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target file's text (iref:/a.md#b@3f9a1c2e).
+The stamp covers the whole file, also when the ref has a heading. check fails when the file changes;
+stamp writes the new stamp once you have checked the ref. Stamp only the refs that you checked:
+--to keeps the refs to one file.
 
 The guide is an Agent Skill file. Read it for best practices, or save it as a skill, for example
   ${NAME} --guide > .claude/skills/iref/SKILL.md or ${NAME} --guide > .agents/skills/iref/SKILL.md
@@ -87,6 +96,7 @@ const OPTIONS = {
   "show-target": { type: "string", short: "T" },
   format: { type: "string" },
   to: { type: "string" },
+  add: { type: "string", multiple: true },
   editor: { type: "string" },
   prerelease: { type: "boolean" },
   check: { type: "boolean" },
@@ -266,32 +276,152 @@ function commandBacklinks(repo: Repo, values: Values, positionals: readonly stri
   return printRecords(repo, shown, values, outputFormat);
 }
 
+/** Whether `path` is one of the roots or under one. Without roots (no arguments), every path is. */
+function under(roots: readonly string[] | undefined): (path: string) => boolean {
+  return (path) => roots === undefined || roots.some((root) => root === "" || path === root || path.startsWith(`${root}/`));
+}
+
+const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
 function commandCheck(repo: Repo, values: Values, positionals: readonly string[]): number {
   const outputFormat = format(values.format, ["text", "json", "ndjson", "sarif"] as const);
   // With -, an empty list checks nothing; with no arguments, the whole repo.
   const roots = positionals.length === 0 ? undefined : repoPaths(repo, positionals);
-  const include = (path: string): boolean =>
-    roots === undefined || roots.some((root) => root === "" || path === root || path.startsWith(`${root}/`));
-  const scan = scanRepo(repo, include);
+  const scan = scanRepo(repo, under(roots));
   const problems = scan.records.filter((record) => record.status !== "ok");
   const errors = problems.filter((record) => record.status === "error").length;
+  // A file that changed since a stamp, and every ref in the repo to it or to one of its headings:
+  // each one may need the change.
+  const changed = (record: RefRecord): string | undefined => (record.rule === "stale-stamp" ? record.targetPath : undefined);
+  const all = roots !== undefined && problems.some((record) => changed(record) !== undefined) ? scanRepo(repo).records : scan.records;
+  const refsTo = (path: string): RefRecord[] => all.filter((ref) => ref.target?.path === path && ref.target.kind === "file");
 
   if (outputFormat === "sarif") console.log(JSON.stringify(sarif(problems), null, 2));
-  else if (outputFormat !== "text") printJson(problems.map(recordJson), outputFormat);
-  else {
+  else if (outputFormat !== "text") {
+    const json = problems.map((record) => {
+      const path = changed(record);
+      return path === undefined ? recordJson(record) : { ...recordJson(record), refs: refsTo(path).map(refJson) };
+    });
+    printJson(json, outputFormat);
+  } else {
     const context = contextOptions(values);
+    // The refs to a changed file show once, under its first stale stamp.
+    const listed = new Set<string>();
     for (const record of problems) {
-      const hint = record.suggestions.length > 0 ? `  (fix: ${record.suggestions.join(" or ")})` : "";
-      console.log(`${location(record)}  ${record.status}  ${record.raw}  ${record.message ?? ""} [${record.rule ?? ""}]${hint}`);
+      console.log(problemLine(record));
       for (const extra of contextBlock(repo, record, context)) console.log(extra);
+      const path = changed(record);
+      if (path === undefined || listed.has(path)) continue;
+      listed.add(path);
+      console.log(`  refs to ${path}:`);
+      for (const ref of refsTo(path)) console.log(`    ${location(ref)}  ${ref.raw}`);
     }
     const warnings = problems.length - errors;
-    const files = `${scan.filesScanned} file${scan.filesScanned === 1 ? "" : "s"}`;
-    const parts = [`${errors} broken ref${errors === 1 ? "" : "s"}`];
-    if (warnings > 0) parts.push(`${warnings} warning${warnings === 1 ? "" : "s"}`);
-    console.log(`${parts.join(", ")} (${scan.records.length} refs in ${files})`);
+    const parts = [plural(errors, "broken ref")];
+    if (warnings > 0) parts.push(plural(warnings, "warning"));
+    console.log(`${parts.join(", ")} (${scan.records.length} refs in ${plural(scan.filesScanned, "file")})`);
   }
   return errors > 0 ? 1 : 0;
+}
+
+/** The file of `stamp --to`. A heading is an error: a stamp covers the whole file. */
+function stampTarget(repo: Repo, argument: string): string {
+  const hash = argument.indexOf("#");
+  const path = repo.relative(resolve(hash < 0 ? argument : argument.slice(0, hash)));
+  if (hash >= 0 && path !== undefined && repo.kind(path) === "file") {
+    throw new UsageError(`--to ${argument}: give the file without #heading, since a stamp covers the whole file`);
+  }
+  return repoPath(repo, argument);
+}
+
+/**
+ * Writes the current stamp of the target into each stamped ref in the paths, and into the refs of
+ * the `--add` protocols that have none. `--to` keeps only the refs to one file. A broken
+ * ref is not stamped: it shows as in `check`.
+ */
+function commandStamp(repo: Repo, values: Values, positionals: readonly string[]): number {
+  format(values.format, ["text"] as const);
+  if (positionals.length === 0) throw new UsageError("stamp needs a path");
+  const add = new Set(values.add);
+  for (const protocol of add) {
+    if (!repo.config.protocols.includes(protocol)) {
+      throw new UsageError(`--add ${protocol}: the protocols are ${repo.config.protocols.join(", ")}`);
+    }
+  }
+  const to = values.to === undefined ? undefined : stampTarget(repo, values.to);
+  const wanted = (record: RefRecord): boolean =>
+    (record.stamp !== undefined || add.has(record.raw.slice(0, record.raw.indexOf(":")))) &&
+    (to === undefined || record.targetPath === to);
+  const scan = scanRepo(repo, under(repoPaths(repo, positionals)));
+  // The new stamps, by the file that holds the refs.
+  const edits = new Map<string, { record: RefRecord; stamp: string }[]>();
+  let broken = 0;
+  for (const record of scan.records) {
+    if (!wanted(record)) continue;
+    const target = record.target;
+    const usable = record.status !== "error" || record.rule === "stale-stamp";
+    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path) : undefined;
+    if (stamp === undefined) {
+      // A ref to a directory has no stamp; only a ref that already has one is an error.
+      if (record.status === "error") {
+        console.log(problemLine(record));
+        broken++;
+      }
+      continue;
+    }
+    if (stamp === record.stamp) continue;
+    const list = edits.get(record.source.path) ?? [];
+    list.push({ record, stamp });
+    edits.set(record.source.path, list);
+  }
+
+  // The files written so far, by their device and inode (a hard link has its own real path), or by
+  // their real path where the file system gives no inode. A symlink is not written through: the file
+  // that it points to is written when it is in the paths too. A file that two paths reach is written
+  // once: a second write would put its stamps at the offsets of the text before the first.
+  const written = new Map<string, string>();
+  let stamped = 0;
+  let refused = 0;
+  for (const [path, list] of edits) {
+    const file = repo.absolute(path);
+    if (lstatSync(file).isSymbolicLink()) {
+      const target = repo.relative(file);
+      if (target === undefined || !edits.has(target)) {
+        console.log(`${path}  not stamped: a symlink; stamp the file that it points to`);
+        refused++;
+      }
+      continue;
+    }
+    const { dev, ino } = statSync(file, { bigint: true });
+    const real = ino === 0n ? realpathSync.native(file) : `${dev}:${ino}`;
+    const same = written.get(real);
+    if (same !== undefined) {
+      console.log(`${path}  not stamped: the same file as ${same}`);
+      continue;
+    }
+    // Reading replaces the bytes that are not UTF-8, so writing the text back would change them.
+    let text = repo.text(path) ?? "";
+    if (!Buffer.from(text, "utf8").equals(readFileSync(file))) {
+      console.log(`${path}  not stamped: it is not valid UTF-8, and stamp would change its bytes`);
+      refused++;
+      continue;
+    }
+    for (const { record, stamp } of list.toReversed()) {
+      const unstamped = record.stamp === undefined ? record.raw : record.raw.slice(0, -record.stamp.length - 1);
+      text = `${text.slice(0, record.start)}${unstamped}@${stamp}${text.slice(record.end)}`;
+    }
+    writeFileSync(file, text);
+    written.set(real, path);
+    for (const { record, stamp } of list) {
+      console.log(`${location(record)}  ${record.raw}  ${record.stamp === undefined ? "stamped" : `@${record.stamp} ->`} @${stamp}`);
+    }
+    stamped += list.length;
+  }
+  const parts = [`${plural(stamped, "ref")} stamped`];
+  if (broken > 0) parts.push(plural(broken, "broken ref"));
+  if (refused > 0) parts.push(`${plural(refused, "file")} not stamped`);
+  console.log(`${parts.join(", ")} (${plural(scan.records.length, "ref")} in ${plural(scan.filesScanned, "file")})`);
+  return broken > 0 || refused > 0 ? 1 : 0;
 }
 
 function commandGraph(repo: Repo, values: Values, positionals: readonly string[]): number {
@@ -338,6 +468,7 @@ const COMMANDS: Readonly<Record<string, (repo: Repo, values: Values, positionals
   links: commandLinks,
   backlinks: commandBacklinks,
   check: commandCheck,
+  stamp: commandStamp,
   graph: commandGraph,
 };
 

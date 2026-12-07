@@ -37,15 +37,19 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
-  // Headings live in file text, so edits to one file can fix or break refs in another.
+  // Headings and stamps live in file text, so edits to one file can fix or break refs in another.
   repos.onDidChange(() => diagnostics.scheduleAll(), undefined, context.subscriptions);
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument((document) => diagnostics.schedule(document, 0)),
-    vscode.workspace.onDidCloseTextDocument((document) => diagnostics.forget(document)),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      diagnostics.forget(document);
+      // Closed without saving: the cache may hold headings and stamps of the unsaved text.
+      repos.invalidate(document.uri);
+    }),
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.contentChanges.length === 0) return;
       diagnostics.schedule(event.document);
-      if (isMarkdownPath(event.document.uri.fsPath)) repos.invalidate(event.document.uri);
+      repos.invalidate(event.document.uri);
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration("interref")) return;
@@ -67,7 +71,7 @@ export function activate(context: vscode.ExtensionContext): void {
     watcher.onDidDelete(refreshSoon),
     watcher.onDidChange((uri) => {
       if (INDEX_FILES.has(basename(uri.fsPath))) refreshSoon();
-      else if (isMarkdownPath(uri.fsPath)) repos.invalidate(uri);
+      else repos.invalidate(uri);
     }),
     { dispose: () => clearTimeout(refreshTimer) },
   );

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -141,6 +142,216 @@ describe("many paths and paths from stdin", () => {
   it("accepts - only as the one path", () => {
     assert.equal(piped("", "links", "-", "src/session.ts").code, 2);
     assert.equal(piped("", "links", "-r", "-").code, 2);
+  });
+});
+
+describe("stamps", () => {
+  let repo = "";
+  const run = (...args: string[]): { code: number | null; stdout: string; stderr: string } => {
+    const result = spawnSync(process.execPath, [CLI, ...args], { cwd: repo, encoding: "utf8" });
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const read = (path: string): string => readFileSync(join(repo, path), "utf8");
+  // The stamp of docs/spec.md: its lines without the blank ones. It covers the whole file, also in a ref to a heading.
+  const spec = createHash("sha256")
+    .update("# Spec\n## Tokens\nA token lasts 15 minutes.\n## Sessions\nA session ends after 8 hours.")
+    .digest("hex")
+    .slice(0, 8);
+
+  before(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-stamps-")));
+    const files: Record<string, string> = {
+      ".interref.toml": 'yaml-values = ["model/**"]\n',
+      "docs/spec.md": "# Spec\n\n## Tokens\n\nA token lasts 15 minutes.\n\n## Sessions\n\nA session ends after 8 hours.\n",
+      "src/model.py": "# sync:/docs/spec.md#tokens@00000000\nTOKEN_MINUTES = 15\n",
+      "src/notes.ts": "// iref:/docs/spec.md#tokens\n",
+      "model/limits.yaml": "tokens:\n  spec: sync:/docs/spec.md#tokens\n",
+      "docs/index.md": "<!-- iref:/docs/spec.md -->\n<!-- iref:/docs/spec.md#spec -->\n<!-- iref:/docs/spec.md#sessions -->\n",
+    };
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), content);
+    }
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+  });
+
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("check fails on a stale stamp and lists every ref to the changed file and to its headings", () => {
+    const { code, stdout } = run("check");
+    assert.equal(code, 1);
+    assert.equal(
+      stdout,
+      [
+        "src/model.py:1:3  error  sync:/docs/spec.md#tokens@00000000  docs/spec.md changed since this ref was stamped [stale-stamp]",
+        "  refs to docs/spec.md:",
+        "    docs/index.md:1:6  iref:/docs/spec.md",
+        "    docs/index.md:2:6  iref:/docs/spec.md#spec",
+        "    docs/index.md:3:6  iref:/docs/spec.md#sessions",
+        "    model/limits.yaml:2:9  sync:/docs/spec.md#tokens",
+        "    src/model.py:1:3  sync:/docs/spec.md#tokens@00000000",
+        "    src/notes.ts:1:4  iref:/docs/spec.md#tokens",
+        "1 broken ref (6 refs in 6 files)",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("check --format json gives the stamp and the refs to the changed file", () => {
+    const json = JSON.parse(run("check", "src", "--format", "json").stdout) as {
+      stamp?: string;
+      rule?: string;
+      refs?: { source: { path: string; line: number; col: number }; raw: string }[];
+    }[];
+    assert.equal(json.length, 1);
+    assert.equal(json[0]?.stamp, "00000000");
+    assert.equal(json[0]?.rule, "stale-stamp");
+    assert.deepEqual(
+      json[0]?.refs?.map((ref) => `${ref.source.path}:${ref.source.line}:${ref.source.col} ${ref.raw}`),
+      [
+        "docs/index.md:1:6 iref:/docs/spec.md",
+        "docs/index.md:2:6 iref:/docs/spec.md#spec",
+        "docs/index.md:3:6 iref:/docs/spec.md#sessions",
+        "model/limits.yaml:2:9 sync:/docs/spec.md#tokens",
+        "src/model.py:1:3 sync:/docs/spec.md#tokens@00000000",
+        "src/notes.ts:1:4 iref:/docs/spec.md#tokens",
+      ],
+    );
+  });
+
+  it("stamp writes the current stamps, and --add stamps the refs of a protocol that have none", () => {
+    const { code, stdout } = run("stamp", "src", "model", "--add", "sync");
+    assert.equal(code, 0);
+    assert.equal(
+      stdout,
+      [
+        `model/limits.yaml:2:9  sync:/docs/spec.md#tokens  stamped @${spec}`,
+        `src/model.py:1:3  sync:/docs/spec.md#tokens@00000000  @00000000 -> @${spec}`,
+        "2 refs stamped (3 refs in 3 files)",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(read("src/model.py"), `# sync:/docs/spec.md#tokens@${spec}\nTOKEN_MINUTES = 15\n`);
+    assert.equal(read("model/limits.yaml"), `tokens:\n  spec: sync:/docs/spec.md#tokens@${spec}\n`);
+    assert.equal(read("src/notes.ts"), "// iref:/docs/spec.md#tokens\n");
+    assert.equal(run("check").code, 0);
+    assert.match(run("stamp", "src").stdout, /^0 refs stamped \(2 refs in 2 files\)$/mu);
+  });
+
+  it("stamp --to stamps only the refs to that file, to any of its headings", () => {
+    writeFileSync(
+      join(repo, "src/sessions.py"),
+      "# sync:/docs/spec.md#sessions@00000000\n# sync:/docs/spec.md@00000000\n# sync:/src/notes.ts@00000000\n",
+    );
+    const { code, stdout } = run("stamp", "src", "--to", "docs/spec.md");
+    assert.equal(code, 0);
+    assert.equal(
+      stdout,
+      [
+        `src/sessions.py:1:3  sync:/docs/spec.md#sessions@00000000  @00000000 -> @${spec}`,
+        `src/sessions.py:2:3  sync:/docs/spec.md@00000000  @00000000 -> @${spec}`,
+        "2 refs stamped (5 refs in 3 files)",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(
+      read("src/sessions.py"),
+      `# sync:/docs/spec.md#sessions@${spec}\n# sync:/docs/spec.md@${spec}\n# sync:/src/notes.ts@00000000\n`,
+    );
+  });
+
+  it("stamp rejects an --add protocol that the config does not have, and --to with a heading", () => {
+    const { code, stderr } = run("stamp", "src", "--add", "nope");
+    assert.equal(code, 2);
+    assert.match(stderr, /^interref: --add nope: the protocols are iref, sync$/mu);
+    const heading = run("stamp", "src", "--to", "docs/spec.md#tokens");
+    assert.equal(heading.code, 2);
+    assert.match(
+      heading.stderr,
+      /^interref: --to docs\/spec\.md#tokens: give the file without #heading, since a stamp covers the whole file$/mu,
+    );
+  });
+});
+
+describe("stamp writes each file once, and only valid UTF-8", () => {
+  let repo = "";
+  const spec = createHash("sha256")
+    .update("# Spec\n## Tokens\nA token lasts 15 minutes.\n## Sessions\nA session ends after 8 hours.")
+    .digest("hex")
+    .slice(0, 8);
+  const latin1 = Buffer.from("# caf\u00e9 sync:/docs/spec.md#tokens\n", "latin1");
+
+  before(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-stamp-files-")));
+    mkdirSync(join(repo, "docs"));
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "docs/spec.md"), "# Spec\n\n## Tokens\n\nA token lasts 15 minutes.\n\n## Sessions\n\nA session ends after 8 hours.\n");
+    writeFileSync(join(repo, "src/model.py"), "# sync:/docs/spec.md#tokens\nTOKEN_MINUTES = 15  # sync:/docs/spec.md#sessions\n");
+    symlinkSync("model.py", join(repo, "src/link.py"));
+    mkdirSync(join(repo, "lib"));
+    writeFileSync(join(repo, "lib/other.py"), "# sync:/docs/spec.md#tokens\n");
+    symlinkSync("../lib/other.py", join(repo, "src/other.py"));
+    writeFileSync(join(repo, "src/latin1.py"), latin1);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+  });
+
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("skips a symlink and a file that is not valid UTF-8, and exits 1 unless the symlink's file is in the paths", () => {
+    const result = spawnSync(process.execPath, [CLI, "stamp", "src", "--add", "sync"], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.equal(
+      result.stdout,
+      [
+        "src/latin1.py  not stamped: it is not valid UTF-8, and stamp would change its bytes",
+        `src/model.py:1:3  sync:/docs/spec.md#tokens  stamped @${spec}`,
+        `src/model.py:2:23  sync:/docs/spec.md#sessions  stamped @${spec}`,
+        "src/other.py  not stamped: a symlink; stamp the file that it points to",
+        "2 refs stamped, 2 files not stamped (6 refs in 4 files)",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(readFileSync(join(repo, "lib/other.py"), "utf8"), "# sync:/docs/spec.md#tokens\n");
+    assert.equal(
+      readFileSync(join(repo, "src/model.py"), "utf8"),
+      `# sync:/docs/spec.md#tokens@${spec}\nTOKEN_MINUTES = 15  # sync:/docs/spec.md#sessions@${spec}\n`,
+    );
+    assert.deepEqual(readFileSync(join(repo, "src/latin1.py")), latin1);
+  });
+});
+
+describe("stamp writes a file that two hard links reach once", () => {
+  let repo = "";
+  const spec = createHash("sha256").update("# Spec").digest("hex").slice(0, 8);
+
+  before(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-stamp-links-")));
+    mkdirSync(join(repo, "docs"));
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "docs/spec.md"), "# Spec\n");
+    writeFileSync(join(repo, "src/a.py"), "# sync:/docs/spec.md\n");
+    linkSync(join(repo, "src/a.py"), join(repo, "src/b.py"));
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+  });
+
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("stamps the refs of the first path, and skips the second", () => {
+    const result = spawnSync(process.execPath, [CLI, "stamp", "src", "--add", "sync"], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(
+      result.stdout,
+      [
+        `src/a.py:1:3  sync:/docs/spec.md  stamped @${spec}`,
+        "src/b.py  not stamped: the same file as src/a.py",
+        "1 ref stamped (2 refs in 2 files)",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(readFileSync(join(repo, "src/b.py"), "utf8"), `# sync:/docs/spec.md@${spec}\n`);
   });
 });
 

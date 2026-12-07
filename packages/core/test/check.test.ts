@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -21,8 +22,10 @@ describe("checkText", () => {
         "src/db/config.go": "package db\n",
         "src/db/pool.go": "// iref:./config.go\n",
         "src/Readme.md": "# Readme\n",
+        "assets/logo.png": "\u0089PNG\r\n\u001a\n\u0000\u0000",
+        "lib/a@3f9a1c2e": "text\n",
       },
-      { "notes/draft.md": "# Draft\n", "build/out.txt": "x\n" },
+      { "notes/draft.md": "# Draft\n", "build/out.txt": "x\n", "build/v@1a2b3c4d": "x\n" },
     );
     repo = await Repo.open(fixture.root);
   });
@@ -109,6 +112,46 @@ describe("checkText", () => {
 
   it("requires a directory after a trailing slash", () => {
     assert.equal(only("docs/a.md", "iref:/docs/auth.md/").rule, "missing-file");
+  });
+
+  it("checks stamps, and keeps the stamp in a fix", () => {
+    // A stamp covers the whole file, also in a ref to one of its headings.
+    const auth = createHash("sha256").update("# Auth\n## Token lifetime\nText.").digest("hex").slice(0, 8);
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${auth}`).status, "ok");
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md@${auth}`).status, "ok");
+    const stale = only("src/auth/session.ts", "iref:/docs/auth.md#token-lifetime@00000000");
+    assert.equal(stale.rule, "stale-stamp");
+    assert.equal(stale.message, "docs/auth.md changed since this ref was stamped");
+    assert.equal(stale.stamp, "00000000");
+    // A fix keeps the stamp, so that the next check compares it with the new target.
+    assert.deepEqual(only("docs/tokens.md", "iref:./auth.md#token-lifetimes@00000000").suggestions, [
+      "iref:./auth.md#token-lifetime@00000000",
+    ]);
+    assert.deepEqual(only("src/db/pool.go", "iref:./confg.go@00000000").suggestions, ["iref:./config.go@00000000"]);
+    assert.deepEqual(only("src/db/pool.go", "sync:config.go@00000000").suggestions, ["sync:./config.go@00000000"]);
+    assert.deepEqual(only("docs/a.md", "iref:/src/readme.md@00000000").suggestions, ["iref:/src/Readme.md@00000000"]);
+  });
+
+  it("reports a stamp on a directory or a binary file, with the ref without it as the fix", () => {
+    const directory = only("docs/a.md", "iref:/src/db/@00000000");
+    assert.equal(directory.rule, "invalid-stamp");
+    assert.deepEqual(directory.suggestions, ["iref:/src/db/"]);
+    const binary = only("docs/a.md", "iref:/assets/logo.png@00000000");
+    assert.equal(binary.rule, "invalid-stamp");
+    assert.equal(binary.message, "a file that is binary or cannot be read has no stamp");
+    assert.deepEqual(binary.suggestions, ["iref:/assets/logo.png"]);
+  });
+
+  it("reads a path that ends in @ and 8 hex digits as a path when the repo has it, and a ref with nothing before @ as before", () => {
+    const literal = only("docs/a.md", "iref:/lib/a@3f9a1c2e");
+    assert.equal(literal.status, "ok");
+    assert.equal(literal.stamp, undefined);
+    assert.equal(literal.target?.path, "lib/a@3f9a1c2e");
+    assert.equal(only("docs/a.md", "iref:/lib/b@3f9a1c2e").rule, "missing-file");
+    const ignored = only("docs/a.md", "iref:/build/v@1a2b3c4d");
+    assert.equal(ignored.rule, "target-ignored");
+    assert.equal(ignored.stamp, undefined);
+    assert.equal(only("docs/a.md", "iref:@3f9a1c2e").rule, "bare-path");
   });
 
   it("finds refs only in comments", () => {
