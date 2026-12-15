@@ -61,9 +61,10 @@ file's text, as in `sync:/docs/auth.md#token-lifetime@f24671a0`. The stamp says
 that someone checked the ref against that text. When the text changes,
 `iref check` fails on the ref (`stale-stamp`).
 
-- The stamp always covers the whole file, also when the ref has a heading. A
-  change anywhere in the file makes the stamp stale. A directory, or a file
-  that is binary or cannot be read, has no stamp (`invalid-stamp`).
+- With a heading, the stamp covers the section under it, with its subsections.
+  A change in another section does not make the stamp stale. Without a
+  heading, the stamp covers the whole file. A directory, or a file that is
+  binary or cannot be read, has no stamp (`invalid-stamp`).
 - Line ends, trailing spaces, blank lines, stamps, refs in comments and the
   comments that hold only refs do not count. Adding a ref to a file does not
   make other stamps stale. The other text of comments counts, docstrings too.
@@ -216,10 +217,10 @@ lines around each ref), `-T N` (show the first N lines of the target),
    ```
 
 3. For each ref in the list, read the file that holds it and update the file
-   to agree with the target. A change in one section of the target can be
-   unrelated to a ref to another heading: then the file needs no update, but
-   still stamp the ref. If you are not sure that it agrees, tell the user and
-   do not stamp it.
+   to agree with the target. The list also holds the refs to the other
+   headings of the file: a change in one section leaves their stamps as they
+   are, and those files need no update. If you are not sure that a file
+   agrees, tell the user and do not stamp it.
 4. Run `iref check`. Fix the errors other than the stale stamps that you
    checked.
 5. Run `iref stamp <file>... --to <target file>` with the files that

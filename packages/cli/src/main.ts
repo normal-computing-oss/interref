@@ -76,10 +76,10 @@ links and backlinks also exit 1 when a ref that they list is broken.
 Once a day, the CLI asks npm for a newer stable version. INTERREF_NO_UPDATE_CHECK=1 turns this off.
 A ref starts with a protocol name from the config file: iref: or sync: by default.
 Only heading fragments (#some-heading) are supported for now. iref is a short name for interref.
-A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target file's text (iref:/a.md#b@3f9a1c2e).
-The stamp covers the whole file, also when the ref has a heading. check fails when the file changes;
-stamp writes the new stamp once you have checked the ref. Stamp only the refs that you checked:
---to keeps the refs to one file.
+A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target's text (iref:/a.md#b@3f9a1c2e).
+The stamp covers the section under the heading of the ref, or the whole file without one. check fails
+when that text changes; stamp writes the new stamp once you have checked the ref. Stamp only the refs
+that you checked: --to keeps the refs to one file.
 
 The guide is an Agent Skill file. Read it for best practices, or save it as a skill, for example
   ${NAME} --guide > .claude/skills/iref/SKILL.md or ${NAME} --guide > .agents/skills/iref/SKILL.md
@@ -324,12 +324,12 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   return errors > 0 ? 1 : 0;
 }
 
-/** The file of `stamp --to`. A heading is an error: a stamp covers the whole file. */
+/** The file of `stamp --to`. A heading is an error: `--to` keeps the refs to a file, each with its own stamp. */
 function stampTarget(repo: Repo, argument: string): string {
   const hash = argument.indexOf("#");
   const path = repo.relative(resolve(hash < 0 ? argument : argument.slice(0, hash)));
   if (hash >= 0 && path !== undefined && repo.kind(path) === "file") {
-    throw new UsageError(`--to ${argument}: give the file without #heading, since a stamp covers the whole file`);
+    throw new UsageError(`--to ${argument}: give the file without #heading`);
   }
   return repoPath(repo, argument);
 }
@@ -360,7 +360,7 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
     if (!wanted(record)) continue;
     const target = record.target;
     const usable = record.status !== "error" || record.rule === "stale-stamp";
-    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path) : undefined;
+    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path, target.fragment?.slug) : undefined;
     if (stamp === undefined) {
       // A ref to a directory has no stamp; only a ref that already has one is an error.
       if (record.status === "error") {

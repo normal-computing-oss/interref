@@ -65,8 +65,8 @@ export class Repo {
   private readonly byLowerCase = new Map<string, string[]>();
   private readonly children = new Map<string, Map<string, EntryKind>>();
   private readonly headingCache = new Map<string, readonly Heading[]>();
-  /** By path: the stamp of the file, undefined when the file is not text. */
-  private readonly stampCache = new Map<string, string | undefined>();
+  /** By path: the lines that stamps cover, undefined when the file is not text. */
+  private readonly stampCache = new Map<string, readonly string[] | undefined>();
   /** By the real path of a file, the cached paths that are symlinks to it, so that `invalidate` forgets them too. */
   private readonly linksTo = new Map<string, Set<string>>();
   private readonly excluded: (path: string) => boolean;
@@ -245,21 +245,20 @@ export class Repo {
   }
 
   /**
-   * The stamp of a file, cached until `invalidate`. Stamps, refs in comments and the comments that
-   * hold only refs do not count (see `stampLines`). Undefined for a file that is binary or cannot be
-   * read.
+   * The stamp of a file, or of its section under the heading `slug`. The lines of the file are
+   * cached until `invalidate`. Stamps, refs in comments and the comments that hold only refs do not
+   * count (see `stampLines`). Undefined for a file that is binary or cannot be read.
    */
-  stamp(path: string): string | undefined {
-    if (this.stampCache.has(path)) return this.stampCache.get(path);
-    const text = this.text(path);
-    let stamp: string | undefined;
-    if (text !== undefined) {
+  stamp(path: string, slug?: string): string | undefined {
+    if (!this.stampCache.has(path)) {
+      const text = this.text(path);
       const read = (ref: RefMatch): RefMatch => literalPath(this, path, ref);
-      stamp = stampOf(stampLines(path, text, this.config.protocols, this.readsYamlValues(path), read));
+      const lines = text === undefined ? undefined : stampLines(path, text, this.config.protocols, this.readsYamlValues(path), read);
+      this.noteLink(path);
+      this.stampCache.set(path, lines);
     }
-    this.noteLink(path);
-    this.stampCache.set(path, stamp);
-    return stamp;
+    const lines = this.stampCache.get(path);
+    return lines === undefined ? undefined : stampOf(lines, slug === undefined ? [] : this.headings(path), slug);
   }
 
   /**

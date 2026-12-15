@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { extractHeadings } from "../src/markdown.js";
 import { Repo } from "../src/repo.js";
 import { stampLines, stampOf } from "../src/stamp.js";
 import { DEFAULT_PROTOCOLS } from "../src/syntax.js";
@@ -26,6 +27,20 @@ describe("stamps", () => {
     // A change in any section changes the stamp.
     assert.notEqual(stamp(spec.replace("8 hours", "9 hours")), expected);
     assert.notEqual(stamp(spec.replace("15 minutes", "30 minutes")), expected);
+  });
+
+  it("hashes the section under a heading, with its subsections, when the ref has a heading", () => {
+    const text =
+      "# Spec\n\nIntro.\n\n## Tokens\n\nA token lasts 15 minutes.\n\n### Refresh\n\nOnce.\n\n## Sessions\n\nA session ends after 8 hours.\n";
+    const section = (source: string, slug: string): string =>
+      stampOf(stampLines("docs/spec.md", source), extractHeadings(source), slug);
+    assert.equal(section(text, "tokens"), sha("## Tokens\nA token lasts 15 minutes.\n### Refresh\nOnce."));
+    assert.equal(section(text, "sessions"), sha("## Sessions\nA session ends after 8 hours."));
+    assert.equal(section(text, "spec"), stamp(text));
+    // A change in another section does not change the stamp. A change in a subsection does.
+    assert.equal(section(text.replace("8 hours", "9 hours"), "tokens"), section(text, "tokens"));
+    assert.equal(section(text.replace("Intro.", "Start."), "tokens"), section(text, "tokens"));
+    assert.notEqual(section(text.replace("Once.", "Twice."), "tokens"), section(text, "tokens"));
   });
 
   it("counts the comments that hold no ref, doc comments and docstrings too", () => {

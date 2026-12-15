@@ -115,14 +115,17 @@ describe("checkText", () => {
   });
 
   it("checks stamps, and keeps the stamp in a fix", () => {
-    // A stamp covers the whole file, also in a ref to one of its headings.
-    const auth = createHash("sha256").update("# Auth\n## Token lifetime\nText.").digest("hex").slice(0, 8);
-    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${auth}`).status, "ok");
+    // A stamp covers the section under the heading of the ref, or the whole file without one.
+    const sha = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 8);
+    const auth = sha("# Auth\n## Token lifetime\nText.");
+    const lifetime = sha("## Token lifetime\nText.");
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${lifetime}`).status, "ok");
     assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md@${auth}`).status, "ok");
-    const stale = only("src/auth/session.ts", "iref:/docs/auth.md#token-lifetime@00000000");
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md@${lifetime}`).message, "docs/auth.md changed since this ref was stamped");
+    const stale = only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${auth}`);
     assert.equal(stale.rule, "stale-stamp");
-    assert.equal(stale.message, "docs/auth.md changed since this ref was stamped");
-    assert.equal(stale.stamp, "00000000");
+    assert.equal(stale.message, "docs/auth.md#token-lifetime changed since this ref was stamped");
+    assert.equal(stale.stamp, auth);
     // A fix keeps the stamp, so that the next check compares it with the new target.
     assert.deepEqual(only("docs/tokens.md", "iref:./auth.md#token-lifetimes@00000000").suggestions, [
       "iref:./auth.md#token-lifetime@00000000",

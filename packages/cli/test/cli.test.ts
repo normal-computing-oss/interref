@@ -152,11 +152,11 @@ describe("stamps", () => {
     return { code: result.status, stdout: result.stdout, stderr: result.stderr };
   };
   const read = (path: string): string => readFileSync(join(repo, path), "utf8");
-  // The stamp of docs/spec.md: its lines without the blank ones. It covers the whole file, also in a ref to a heading.
-  const spec = createHash("sha256")
-    .update("# Spec\n## Tokens\nA token lasts 15 minutes.\n## Sessions\nA session ends after 8 hours.")
-    .digest("hex")
-    .slice(0, 8);
+  // The stamps of docs/spec.md and of two of its sections: their lines without the blank ones.
+  const sha = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 8);
+  const tokens = sha("## Tokens\nA token lasts 15 minutes.");
+  const sessions = sha("## Sessions\nA session ends after 8 hours.");
+  const spec = sha("# Spec\n## Tokens\nA token lasts 15 minutes.\n## Sessions\nA session ends after 8 hours.");
 
   before(() => {
     repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-stamps-")));
@@ -184,7 +184,7 @@ describe("stamps", () => {
     assert.equal(
       stdout,
       [
-        "src/model.py:1:3  error  sync:/docs/spec.md#tokens@00000000  docs/spec.md changed since this ref was stamped [stale-stamp]",
+        "src/model.py:1:3  error  sync:/docs/spec.md#tokens@00000000  docs/spec.md#tokens changed since this ref was stamped [stale-stamp]",
         "  refs to docs/spec.md:",
         "    docs/index.md:1:6  iref:/docs/spec.md",
         "    docs/index.md:2:6  iref:/docs/spec.md#spec",
@@ -226,14 +226,14 @@ describe("stamps", () => {
     assert.equal(
       stdout,
       [
-        `model/limits.yaml:2:9  sync:/docs/spec.md#tokens  stamped @${spec}`,
-        `src/model.py:1:3  sync:/docs/spec.md#tokens@00000000  @00000000 -> @${spec}`,
+        `model/limits.yaml:2:9  sync:/docs/spec.md#tokens  stamped @${tokens}`,
+        `src/model.py:1:3  sync:/docs/spec.md#tokens@00000000  @00000000 -> @${tokens}`,
         "2 refs stamped (3 refs in 3 files)",
         "",
       ].join("\n"),
     );
-    assert.equal(read("src/model.py"), `# sync:/docs/spec.md#tokens@${spec}\nTOKEN_MINUTES = 15\n`);
-    assert.equal(read("model/limits.yaml"), `tokens:\n  spec: sync:/docs/spec.md#tokens@${spec}\n`);
+    assert.equal(read("src/model.py"), `# sync:/docs/spec.md#tokens@${tokens}\nTOKEN_MINUTES = 15\n`);
+    assert.equal(read("model/limits.yaml"), `tokens:\n  spec: sync:/docs/spec.md#tokens@${tokens}\n`);
     assert.equal(read("src/notes.ts"), "// iref:/docs/spec.md#tokens\n");
     assert.equal(run("check").code, 0);
     assert.match(run("stamp", "src").stdout, /^0 refs stamped \(2 refs in 2 files\)$/mu);
@@ -249,7 +249,7 @@ describe("stamps", () => {
     assert.equal(
       stdout,
       [
-        `src/sessions.py:1:3  sync:/docs/spec.md#sessions@00000000  @00000000 -> @${spec}`,
+        `src/sessions.py:1:3  sync:/docs/spec.md#sessions@00000000  @00000000 -> @${sessions}`,
         `src/sessions.py:2:3  sync:/docs/spec.md@00000000  @00000000 -> @${spec}`,
         "2 refs stamped (5 refs in 3 files)",
         "",
@@ -257,7 +257,7 @@ describe("stamps", () => {
     );
     assert.equal(
       read("src/sessions.py"),
-      `# sync:/docs/spec.md#sessions@${spec}\n# sync:/docs/spec.md@${spec}\n# sync:/src/notes.ts@00000000\n`,
+      `# sync:/docs/spec.md#sessions@${sessions}\n# sync:/docs/spec.md@${spec}\n# sync:/src/notes.ts@00000000\n`,
     );
   });
 
@@ -269,17 +269,16 @@ describe("stamps", () => {
     assert.equal(heading.code, 2);
     assert.match(
       heading.stderr,
-      /^interref: --to docs\/spec\.md#tokens: give the file without #heading, since a stamp covers the whole file$/mu,
+      /^interref: --to docs\/spec\.md#tokens: give the file without #heading$/mu,
     );
   });
 });
 
 describe("stamp writes each file once, and only valid UTF-8", () => {
   let repo = "";
-  const spec = createHash("sha256")
-    .update("# Spec\n## Tokens\nA token lasts 15 minutes.\n## Sessions\nA session ends after 8 hours.")
-    .digest("hex")
-    .slice(0, 8);
+  const sha = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 8);
+  const tokens = sha("## Tokens\nA token lasts 15 minutes.");
+  const sessions = sha("## Sessions\nA session ends after 8 hours.");
   const latin1 = Buffer.from("# caf\u00e9 sync:/docs/spec.md#tokens\n", "latin1");
 
   before(() => {
@@ -306,8 +305,8 @@ describe("stamp writes each file once, and only valid UTF-8", () => {
       result.stdout,
       [
         "src/latin1.py  not stamped: it is not valid UTF-8, and stamp would change its bytes",
-        `src/model.py:1:3  sync:/docs/spec.md#tokens  stamped @${spec}`,
-        `src/model.py:2:23  sync:/docs/spec.md#sessions  stamped @${spec}`,
+        `src/model.py:1:3  sync:/docs/spec.md#tokens  stamped @${tokens}`,
+        `src/model.py:2:23  sync:/docs/spec.md#sessions  stamped @${sessions}`,
         "src/other.py  not stamped: a symlink; stamp the file that it points to",
         "2 refs stamped, 2 files not stamped (6 refs in 4 files)",
         "",
@@ -316,7 +315,7 @@ describe("stamp writes each file once, and only valid UTF-8", () => {
     assert.equal(readFileSync(join(repo, "lib/other.py"), "utf8"), "# sync:/docs/spec.md#tokens\n");
     assert.equal(
       readFileSync(join(repo, "src/model.py"), "utf8"),
-      `# sync:/docs/spec.md#tokens@${spec}\nTOKEN_MINUTES = 15  # sync:/docs/spec.md#sessions@${spec}\n`,
+      `# sync:/docs/spec.md#tokens@${tokens}\nTOKEN_MINUTES = 15  # sync:/docs/spec.md#sessions@${sessions}\n`,
     );
     assert.deepEqual(readFileSync(join(repo, "src/latin1.py")), latin1);
   });

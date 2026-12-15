@@ -1,12 +1,13 @@
 /**
  * Stamps. A ref can end in `@` and 8 hex digits, for example `#tokens@3f9a1c2e`: the start of the
- * SHA-256 of the text of its target file when someone last checked the ref. A heading fragment does
- * not change what the stamp covers: it is always the whole file. When the file changes, the stamp no
+ * SHA-256 of the text of its target when someone last checked the ref: the section under the heading
+ * of the ref, or the whole file when the ref has no heading. When that text changes, the stamp no
  * longer matches, and `check` reports the ref.
  */
 
 import { createHash } from "node:crypto";
 import { commentSpans, findRefs, type Span } from "./comments.js";
+import type { Heading } from "./markdown.js";
 import type { Repo } from "./repo.js";
 import { resolveTarget } from "./resolve.js";
 import { DEFAULT_PROTOCOLS, scanRefs, type RefMatch } from "./syntax.js";
@@ -55,9 +56,9 @@ export function literalPath(repo: Repo, source: string, match: RefMatch): RefMat
  * not change the stamp. The other text of comments counts, doc comments and docstrings too. With `values`
  * (a YAML file that the config names in `yaml-values`), a ref in a value counts, but its stamp does
  * not; `read` tells a stamp from the end of a path such as `/lib/v@1a2b3c4d` (see `literalPath`). A
- * removed span keeps its line breaks, so the text before it and after it stays on separate lines. A
- * byte order mark, line ends (also a lone `\r`) and trailing spaces do not count. The byte order mark
- * is removed before the comments are found, so that it does not hide a docstring on the first line.
+ * removed span keeps its line breaks, so each line keeps its number. A byte order mark, line ends
+ * (also a lone `\r`) and trailing spaces do not count. The byte order mark is removed before the
+ * comments are found, so that it does not hide a docstring on the first line.
  */
 export function stampLines(
   path: string,
@@ -134,10 +135,16 @@ function withoutRefs(text: string, refs: readonly RefMatch[], offset: number): s
 }
 
 /**
- * The stamp of a file from its `stampLines`. Blank lines do not count, so with `stampLines`, adding a
- * ref to the text does not change its stamp.
+ * The stamp of a file from its `stampLines`, or of its section under the heading `slug`, one of the
+ * file's `headings`: the heading and its subsections, up to the next heading of the same or a higher
+ * level. Blank lines do not count, so with `stampLines`, adding a ref to the text does not change
+ * its stamp.
  */
-export function stampOf(lines: readonly string[]): string {
-  const kept = lines.filter((line) => line !== "");
+export function stampOf(lines: readonly string[], headings: readonly Heading[] = [], slug?: string): string {
+  const index = slug === undefined ? -1 : headings.findIndex((heading) => heading.slug === slug);
+  const heading = headings[index];
+  const next = heading && headings.slice(index + 1).find((candidate) => candidate.level <= heading.level);
+  const section = heading === undefined ? lines : lines.slice(heading.line - 1, next && next.line - 1);
+  const kept = section.filter((line) => line !== "");
   return createHash("sha256").update(kept.join("\n")).digest("hex").slice(0, 8);
 }

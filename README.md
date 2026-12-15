@@ -147,7 +147,7 @@ suggest the nearest correct slug.
 
 ### Stamps
 
-A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target file's text. It
+A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target's text. It
 records the text that someone checked the ref against. When that text changes, `interref check`
 fails on the ref (`stale-stamp`), so that someone reads the change and updates the file that holds
 the ref.
@@ -156,9 +156,10 @@ the ref.
 // TTL must match the docs: sync:/docs/auth.md#token-lifetime@f24671a0
 ```
 
-- The stamp always covers the whole file. A heading fragment does not change this: a change
-  anywhere in the file makes the stamp stale. A directory, or a file that is binary or cannot be
-  read, has no stamp (`invalid-stamp`).
+- With a heading, the stamp covers the section under it: the heading and its subsections, up to
+  the next heading of the same or a higher level. A change in another section does not make the
+  stamp stale. Without a heading, the stamp covers the whole file. A directory, or a file that is
+  binary or cannot be read, has no stamp (`invalid-stamp`).
 - A byte order mark, line ends, trailing spaces and blank lines do not count. Neither do stamps,
   refs in comments, comments that hold only refs, and the spaces next to them. Thus adding a ref to
   a file, or stamping one, does not make the stamps of other refs to it stale.
@@ -178,17 +179,17 @@ src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime  stamped @f24671a0
 2 refs stamped (3 refs in 3 files)
 ```
 
-After a change to the file, `interref check` shows each stale stamp. Under the first one of a file,
+After a change to the section, `interref check` shows each stale stamp. Under the first one of a file,
 it lists every ref in the repo to that file or to one of its headings, also those without a stamp:
 
 ```console
 $ interref check
-config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
+config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
   refs to docs/auth.md:
     config/auth.yaml:3:9  sync:/docs/auth.md#token-lifetime@f24671a0
     src/auth/notes.py:1:7  iref:/docs/auth.md#token-lifetime
     src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0
-src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
+src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
 2 broken refs (3 refs in 5 files)
 ```
 
@@ -203,8 +204,8 @@ git diff <that commit> -- docs/auth.md
 ```
 
 Update each file in the list to agree with the new text. Then stamp only the refs that you
-checked: `--to` keeps the refs to one file and its headings. `--to` with a `#heading` is an error,
-because the stamp covers the whole file.
+checked: `--to` keeps the refs to one file and its headings, and takes the file without a
+`#heading`.
 
 ```console
 $ interref stamp src/auth/session.ts config/auth.yaml --to docs/auth.md

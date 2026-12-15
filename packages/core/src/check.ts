@@ -182,14 +182,18 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
     target = { ...target, line: heading.line };
   }
 
-  // A stamp covers the whole file, also in a ref to one of its headings.
+  // A stamp covers the section under the heading of the ref, or the whole file without one.
   if (match.stamp !== undefined) {
-    const stamp = kind === "file" ? repo.stamp(path) : undefined;
+    const slug = target.fragment?.slug;
+    const stamp = kind === "file" ? repo.stamp(path, slug) : undefined;
     if (stamp === undefined) {
       const what = kind === "directory" ? "a directory" : "a file that is binary or cannot be read";
       return problem("invalid-stamp", `${what} has no stamp`, [format(path, kind)], target);
     }
-    if (stamp !== match.stamp) return problem("stale-stamp", `${path} changed since this ref was stamped`, [], target);
+    if (stamp !== match.stamp) {
+      const section = slug === undefined ? path : `${path}#${slug}`;
+      return problem("stale-stamp", `${section} changed since this ref was stamped`, [], target);
+    }
   }
 
   if (warning !== undefined) return problem(warning.rule, warning.message, [], target);
