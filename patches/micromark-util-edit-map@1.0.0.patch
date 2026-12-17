@@ -1,0 +1,32 @@
+diff --git a/dev/index.js b/dev/index.js
+index ea19c4844ace45a23c45c25b9a3794230538383d..c97a1c89cf5a23a2d166ecf8b8d7a6b3611eaf7d 100644
+--- a/dev/index.js
++++ b/dev/index.js
+@@ -129,8 +129,9 @@ export class EditMap {
+       events.length = this.map[index][0]
+     }
+ 
+-    vecs.push(events.slice())
+-    events.length = 0
++    // interref patch: `events` now holds only the items before the first edit.
++    // Keep them in place. A copy of them made each edit linear in the length of
++    // `events`, and a document with many lists quadratic.
+ 
+     let slice = vecs.pop()
+ 
+diff --git a/index.js b/index.js
+index 5ddf22c742d46cb5a8c2642320bf917632e56ab7..fb722b935ebf7e0e7f206669d66f2e2c9f7ef36a 100644
+--- a/index.js
++++ b/index.js
+@@ -124,8 +124,9 @@ export class EditMap {
+       // Truncate rest.
+       events.length = this.map[index][0];
+     }
+-    vecs.push(events.slice());
+-    events.length = 0;
++    // interref patch: `events` now holds only the items before the first edit.
++    // Keep them in place. A copy of them made each edit linear in the length of
++    // `events`, and a document with many lists quadratic.
+     let slice = vecs.pop();
+     while (slice) {
+       for (const element of slice) {

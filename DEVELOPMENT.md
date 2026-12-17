@@ -74,6 +74,14 @@ level and the source text of each heading. The slug rules are our own code, and 
 matter. esbuild bundles micromark into the CLI and the extension, so its license is in
 `THIRD-PARTY-NOTICES`.
 
+`patches/` has a fix to `micromark-util-edit-map`, which `patchedDependencies` in
+`pnpm-workspace.yaml` applies. Without it, micromark takes time quadratic in the size of a file with
+many lists, block quotes or setext headings (issue #5). The patch is the same as the upstream pull
+request [micromark#249](https://github.com/micromark/micromark/pull/249), which is not released yet.
+The patch is for one exact version. When micromark takes a new version of that package, pnpm stops
+with an error: then see if the new version has the fix, and remove the patch or make it again with
+`pnpm patch`. A test in `markdown.test.ts` fails if the time is not linear.
+
 A stamp hashes lines of the text, not parser output: the headings give only the first and the last
 line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if
 it moves a heading. Line numbers count `\n` only, as `stampLines` does, not the lone `\r` that

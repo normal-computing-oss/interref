@@ -89,4 +89,30 @@ describe("extractHeadings", () => {
     assert.deepEqual(lines("---\ntitle: x\n---\n# A\n\nTitle\nmore\n=====\n\r\n## B\r\n"), [4, 6, 10]);
     assert.deepEqual(lines("\uFEFF# A\rtext\r\n## B\n"), [1, 2]);
   });
+
+  it("takes time linear in the size of the file, also with many lists and setext headings", () => {
+    // Each list closes at the paragraph after it. Without the patch to micromark-util-edit-map,
+    // each close and each setext heading copied all the events before it, and the time grew with
+    // the square of the size.
+    const markdown = (sections: number): string => {
+      let text = "";
+      for (let index = 0; index < sections; index++) text += `Section ${index}\n---\n\n- item\n\ntext\n\n`;
+      return text;
+    };
+    const fastest = (text: string): number => {
+      let time = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const start = performance.now();
+        extractHeadings(text);
+        time = Math.min(time, performance.now() - start);
+      }
+      return time;
+    };
+    const small = markdown(1000);
+    const large = markdown(8000);
+    // A text 8 times larger takes about 8 times as long when the time is linear, and 36 or more
+    // times when it is quadratic.
+    const ratio = fastest(large) / fastest(small);
+    assert.ok(ratio < 20, `8 times the text took ${ratio.toFixed(1)} times as long`);
+  });
 });

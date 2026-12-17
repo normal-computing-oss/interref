@@ -26,3 +26,11 @@ minimumReleaseAgeExclude:
 # and no minimatch 10 release has the security fixes that are in 11.0.8.
 overrides:
   minimatch: ^11.0.8
+
+# Local fixes to dependencies. micromark-util-edit-map: `EditMap.consume` copied all the events
+# before the first edit, so micromark took time quadratic in the size of a file with many lists,
+# block quotes or setext headings (issue #5). The patch keeps those events in place. It is the
+# upstream fix https://github.com/micromark/micromark/pull/249 for
+# https://github.com/micromark/micromark/issues/246: remove the patch when a release has it.
+patchedDependencies:
+  micromark-util-edit-map@1.0.0: patches/micromark-util-edit-map@1.0.0.patch
