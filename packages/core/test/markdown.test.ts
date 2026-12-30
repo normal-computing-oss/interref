@@ -16,6 +16,11 @@ describe("slugify", () => {
 });
 
 describe("renderHeadingText", () => {
+  it("distinguishes literal autolink text from surrounding HTML", () => {
+    assert.equal(renderHeadingText("<b><https://example.org/_a_></b>"), "https://example.org/_a_");
+    assert.equal(renderHeadingText("`<https://example.org>`"), "<https://example.org>");
+  });
+
   it("removes inline markup", () => {
     assert.equal(renderHeadingText("The `tRCD` **window**"), "The tRCD window");
     assert.equal(renderHeadingText("[Link](http://x) and ![img](a.png)"), "Link and img");
@@ -27,6 +32,22 @@ describe("renderHeadingText", () => {
 });
 
 describe("extractHeadings", () => {
+  it("keeps URI and email autolinks when assigning heading slugs", () => {
+    const headings = extractHeadings(
+      "# <https://example.org>\n## See <https://example.org>\n## <a@example.org>\n## <mailto:a@example.org>\n# <https://example.org>\n",
+    );
+    assert.deepEqual(
+      headings.map((h) => [h.text, h.slug]),
+      [
+        ["https://example.org", "httpsexampleorg"],
+        ["See https://example.org", "see-httpsexampleorg"],
+        ["a@example.org", "aexampleorg"],
+        ["mailto:a@example.org", "mailtoaexampleorg"],
+        ["https://example.org", "httpsexampleorg-1"],
+      ],
+    );
+  });
+
   it("reads ATX headings and closing hashes", () => {
     const headings = extractHeadings("# Title\n\ntext\n\n## Section ##\n###not a heading\n    # code\n");
     assert.deepEqual(

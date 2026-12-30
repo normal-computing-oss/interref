@@ -68,8 +68,7 @@ const ENTITIES: Readonly<Record<string, string>> = {
 export function renderHeadingText(source: string): string {
   let text = source
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
-    .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/gu, "$1")
-    .replace(/<\/?[A-Za-z][^>]*>/gu, "");
+    .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/gu, "$1");
   // Code spans and backslash escapes are literal; strip emphasis only outside them.
   let out = "";
   let plain = "";
@@ -79,6 +78,22 @@ export function renderHeadingText(source: string): string {
   };
   for (let i = 0; i < text.length; ) {
     const ch = text.charAt(i);
+    if (ch === "<") {
+      // Autolinks are literal text, including any emphasis markers in the URI.
+      const rest = text.slice(i);
+      const link = /^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)>/u.exec(rest);
+      if (link) {
+        flush();
+        out += link[1];
+        i += link[0].length;
+        continue;
+      }
+      const tag = /^<\/?[A-Za-z][^>]*>/u.exec(rest);
+      if (tag) {
+        i += tag[0].length;
+        continue;
+      }
+    }
     if (ch === "\\" && /[!-/:-@[-`{-~]/u.test(text.charAt(i + 1))) {
       flush();
       out += text.charAt(i + 1);
